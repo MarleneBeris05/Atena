@@ -2,6 +2,7 @@ import React from 'react';
 import { Library, Plus } from 'lucide-react';
 import Window from '../components/Window';
 import Flashcard from '../components/Flashcard';
+import { hasAccountApi } from '../data/api';
 import { activities, activityType, itemName, learningPath, practicePath, subjectId, unassigned } from '../data/library';
 
 export default function LearningPage({ subjects, topics, items, subject, topic, invalid, onEdit, canGenerate }) {
@@ -27,6 +28,7 @@ export default function LearningPage({ subjects, topics, items, subject, topic, 
         <div className="actions">
           <button className="button solid" onClick={() => openEditor('item', { topic })}><Plus size={17}/>Añadir contenido manualmente</button>
           {canGenerate && <button className="button" onClick={() => openEditor('generate', { topic })}>Generar con IA</button>}
+          {hasAccountApi && <button className="button" onClick={() => openEditor('share', { topic })}>Compartir material</button>}
         </div>
       </div>
       {!!content.length && <a className="button" href={practicePath({ subject: subject.id, topic: topic.id, start: true })}>Practicar tema</a>}

@@ -8,6 +8,9 @@ const messages = {
   registration_conflict: 'Ese correo ya está registrado.',
   resource_not_found: 'El recurso ya no está disponible. Comprueba la biblioteca y vuelve a intentarlo.',
   resource_conflict: 'Ya existe otro registro con ese identificador.',
+  material_share_unavailable: 'Este enlace venció, fue desactivado o ya no está disponible.',
+  material_share_empty: 'El tema no tiene material del tipo elegido.',
+  material_share_too_large: 'El material supera el máximo de 500 elementos o 1 MiB.',
   invalid_data: 'Revisa los datos. Algún campo está vacío, es demasiado largo o tiene un formato inválido.',
   database_unavailable: 'La biblioteca está temporalmente inaccesible. Inténtalo de nuevo.',
   device_pair_limit: 'Se alcanzó el límite de intentos. Espera unos minutos antes de volver a vincular.',
@@ -42,7 +45,9 @@ export async function api(path, { token, method = 'GET', body, signal } = {}) {
   if (response.status === 204) return;
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    const error = new Error(messages[data?.detail] || 'La API no pudo completar la solicitud. Inténtalo de nuevo.');
+    const sharingMissing = path.startsWith('/material-shares') && response.status === 404 && data?.detail === 'Not Found';
+    const error = new Error(sharingMissing ? 'La API desplegada aún no tiene activada la función Compartir material.'
+      : messages[data?.detail] || 'La API no pudo completar la solicitud. Inténtalo de nuevo.');
     error.status = response.status;
     error.detail = data?.detail;
     throw error;
