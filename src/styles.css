@@ -124,6 +124,7 @@ p:last-child { margin-bottom: 0; }
 .window-body { min-width: 0; padding: 14px; }
 
 .home-stack, .page-stack, .home-grid, .plans-layout, .device-layout { display: grid; gap: 18px; align-items: start; }
+.pomodoros { margin-top: 18px; }
 .next-window .window-body { background: #fbf8ff; }
 .next-session { display: grid; justify-items: start; align-items: center; gap: 10px; }
 .next-session .button { width: 100%; }
@@ -287,7 +288,7 @@ footer { margin-top: 22px; color: var(--muted); font-size: .8rem; }
 
 @media (min-width: 620px) {
   .site-header { padding-inline: 22px; gap: 12px; }
-  .site-header nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .site-header nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; background: var(--primary); color: white; }
   main { padding: 26px 22px 32px; }
   .window-body { padding: 18px; }

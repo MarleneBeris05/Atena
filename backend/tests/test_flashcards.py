@@ -166,7 +166,7 @@ class FlashcardGenerationTest(unittest.TestCase):
             provider.assert_not_called()
             result = self.generate()
             self.assertEqual(result.json(), {"drafts": [STAR, BUS]})
-            provider.assert_called_once_with(NOTES, 5, "integration-only-key", MODEL)
+            provider.assert_called_once_with(NOTES, 5, "integration-only-key", MODEL, "flashcard")
         library = lambda: self.client.get("/library", headers=self.owner).json()["reviews"]
         self.assertEqual(library(), [])
         selected = {"id": "tarjeta-aprobada", "question": STAR["question"], "answer": "Un conmutador central."}
@@ -204,11 +204,44 @@ class FlashcardGenerationTest(unittest.TestCase):
         })
         self.assertEqual(created.status_code, 201, created.text)
 
+    def test_choice_drafts_validation_and_atomic_save(self):
+        draft_path = "/library/topics/topologias/choice-drafts"
+        save_path = "/library/topics/topologias/choices"
+        draft = {
+            "name": "Red en estrella", "question": STAR["question"], "source": STAR["source"],
+            "options": ["Un conmutador", "Un bus compartido", "Un anillo"], "correct": 0,
+            "explanation": "La estrella usa un conmutador.",
+        }
+        with patch("atena.flashcards.request_drafts", return_value=json.dumps({"drafts": [draft]})) as provider:
+            denied = self.client.post(draft_path, headers=self.other, json={"notes": NOTES})
+            self.assertEqual(denied.status_code, 404)
+            response = self.client.post(draft_path, headers=self.owner, json={"notes": NOTES, "count": 1})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {"drafts": [draft]})
+            provider.assert_called_once_with(NOTES, 1, "integration-only-key", MODEL, "choice")
+        for patch_fields in ({"correct": 3}, {"source": "Cita inventada"}, {"options": ["A", "a", "B"]}):
+            with patch("atena.flashcards.request_drafts", return_value=json.dumps({"drafts": [{**draft, **patch_fields}]})):
+                response = self.client.post(draft_path, headers=self.owner, json={"notes": NOTES})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json()["detail"], "generation_invalid")
+        choice = {key: value for key, value in draft.items() if key != "source"}
+        choice.update(id="pregunta-aprobada", explanation="Explicación revisada.")
+        self.assertEqual(self.client.post(save_path, headers=self.other, json={"choices": [choice]}).status_code, 404)
+        for _ in range(2):
+            saved = self.client.post(save_path, headers=self.owner, json={"choices": [choice]})
+            self.assertEqual(saved.status_code, 201, saved.text)
+        conflict = self.client.post(save_path, headers=self.owner, json={"choices": [
+            {**choice, "id": "no-se-guarda"}, {**choice, "correct": 1},
+        ]})
+        self.assertEqual(conflict.status_code, 409)
+        reviews = self.client.get("/library", headers=self.owner).json()["reviews"]
+        self.assertEqual(reviews, [{**choice, "topicId": "topologias", "type": "choice"}])
+
     def test_rate_limit_is_per_account(self):
         with patch("atena.flashcards.request_drafts", return_value='{"drafts":[]}') as provider:
             for _ in range(5):
                 self.assertEqual(self.generate().status_code, 200)
-            result = self.generate()
+            result = self.client.post("/library/topics/topologias/choice-drafts", headers=self.owner, json={"notes": NOTES})
             self.assertEqual(result.status_code, 429)
             self.assertEqual(result.json()["detail"], "generation_limit")
             self.assertEqual(provider.call_count, 5)

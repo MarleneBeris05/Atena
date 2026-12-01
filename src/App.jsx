@@ -3,13 +3,13 @@ import Header, { routes } from './components/Header';
 import AccountDialog from './components/AccountDialog';
 import Dialog from './components/Dialog';
 import ReviewForm from './components/ReviewForm';
-import GenerateFlashcardsDialog from './components/GenerateFlashcardsDialog';
+import GenerateContentDialog from './components/GenerateContentDialog';
 import HomePage from './pages/HomePage';
 import LearningPage from './pages/LearningPage';
 import PracticePage from './pages/PracticePage';
 import PlansPage from './pages/PlansPage';
 import DevicePage from './pages/DevicePage';
-import PomodorosPage from './pages/PomodorosPage';
+import Pomodoros from './components/Pomodoros';
 import useLocalStorage from './hooks/useLocalStorage';
 import useLocalLibrary, { associateAttempts, importPayload, mergeById, readLocal } from './hooks/useLocalLibrary';
 import useAccountLibrary from './hooks/useAccountLibrary';
@@ -21,7 +21,6 @@ import { activityType, itemName, learningPath, mergeStudyAttempts, nextOccurrenc
 
 const titles = {
   inicio: 'Inicio', aprendizaje: 'Aprendizaje', repasos: 'Repasos', planes: 'Planes', dispositivo: 'Dispositivo',
-  pomodoros: 'Pomodoros',
 };
 
 function readRoute() {
@@ -30,7 +29,7 @@ function readRoute() {
   const path = (separator < 0 ? hash : hash.slice(0, separator)).replace(/^#\/?/, '');
   const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
   const [section, ...segments] = path.split('/');
-  const page = section === 'temas' ? 'aprendizaje' : routes.includes(section) ? section : 'inicio';
+  const page = ['temas', 'pomodoros'].includes(section) ? 'aprendizaje' : routes.includes(section) ? section : 'inicio';
   const ids = segments.map(segment => {
     try { return decodeURIComponent(segment); }
     catch { return segment; }
@@ -194,7 +193,7 @@ function Workspace({ local, session, openAccount }) {
 
   const editorTitles = {
     profile: 'Editar perfil', subject: editor?.subject ? 'Editar materia' : 'Crear materia',
-    topic: editor?.topic ? 'Editar tema' : 'Crear tema', item: editor?.item ? 'Editar contenido' : 'Añadir contenido',
+    topic: editor?.topic ? 'Editar tema' : 'Crear tema', item: editor?.item ? 'Editar contenido' : 'Añadir contenido manualmente',
   };
 
   return <>
@@ -203,13 +202,12 @@ function Workspace({ local, session, openAccount }) {
     <main id={page}>
       <h1 ref={heading} tabIndex={-1}>{titles[page]}</h1>
       {storageError && <p role="alert" className="storage-error">{storageError}</p>}
-      {page === 'pomodoros' && <PomodorosPage token={session?.token} onAccount={openAccount}/>}
-      {page !== 'pomodoros' && remote.loading && <p role="status">Cargando la biblioteca de tu cuenta…</p>}
-      {page !== 'pomodoros' && remote.error && <div className="library-notice">
+      {remote.loading && <p role="status">Cargando la biblioteca de tu cuenta…</p>}
+      {remote.error && <div className="library-notice">
         <p role="alert">{remote.error}</p>
         <button className="button" onClick={remote.retry}>Reintentar carga</button>
       </div>}
-      {page !== 'pomodoros' && (!session || remote.library) && <>
+      {(!session || remote.library) && <>
       {session && page === 'aprendizaje' && Object.values(local.library).some(entries => entries.length) && <section className="library-notice">
         <p>Hay una biblioteca en este navegador. Puedes copiarla a {session.account.email}.</p>
         <button className="button" disabled={importing} onClick={importLibrary}>{importing ? 'Importando…' : 'Importar biblioteca local'}</button>
@@ -217,16 +215,16 @@ function Workspace({ local, session, openAccount }) {
       </section>}
       <fieldset className="form-controls" disabled={importing}>
       {page === 'inicio' && deviceActivity.error && <p role="status">La actividad del dispositivo está temporalmente inaccesible.</p>}
-      {['inicio', 'planes'].includes(page) && spaced.error && <p role="status">La agenda de repasos está temporalmente inaccesible.</p>}
+      {page === 'inicio' && spaced.error && <p role="status">La agenda de repasos está temporalmente inaccesible.</p>}
       {page === 'inicio' && <HomePage subjects={subjects} topics={topics} items={items} attempts={allAttempts}
         completed={completed} spacedSessions={spacedSessions} next={next} now={now} onCreate={() => openEditor({ type: 'subject' })}/>}
       {page === 'aprendizaje' && <LearningPage subjects={subjects} topics={topics} items={items} subject={subject}
-        topic={topic} invalid={(ids[0] && !subject) || (ids[1] && !topic)} onEdit={openEditor} canGenerate={!!session}
-        token={session?.token} spaced={spaced}/>}
+        topic={topic} invalid={(ids[0] && !subject) || (ids[1] && !topic)} onEdit={openEditor} canGenerate={!!session}/>}
       {page === 'repasos' && <PracticePage key={hash} subjects={subjects} topics={topics} items={items} plans={plans}
         completed={completed} query={query} onAttempt={recordAttempt} onComplete={completePlan}/>}
       {page === 'planes' && <PlansPage subjects={subjects} topics={topics} plans={plans} setPlans={setPlans}
-        attempts={allAttempts} completed={completed} spacedSessions={spacedSessions} now={now} notify={notify}/>}
+        attempts={allAttempts} completed={completed} spacedSessions={spacedSessions} now={now} notify={notify}
+        token={session?.token} spaced={spaced}/>}
       {page === 'dispositivo' && <DevicePage items={items} subjects={subjects} topics={topics} token={session?.token}
         activity={deviceActivity} device={device} onAccount={openAccount} onPrepare={() => {
         setDevice(previous => ({ ...previous, items, preparedAt: new Date().toISOString() }));
@@ -234,15 +232,16 @@ function Workspace({ local, session, openAccount }) {
       }}/>}
       </fieldset>
       </>}
+      {page === 'aprendizaje' && !ids.length && <Pomodoros token={session?.token} onAccount={openAccount}/>}
       <footer>{session ? 'Tu cuenta guarda la biblioteca y los resultados del dispositivo. Los planes y la actividad web se guardan en este navegador.'
         : 'Tus datos se guardan en este navegador.'}</footer>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}
-    {editor?.type === 'generate' ? <GenerateFlashcardsDialog topic={editor.topic} onGenerate={remote.generateFlashcards}
-      onSave={remote.saveFlashcards} onClose={closeEditor} onAccount={openAccount}/>
+    {editor?.type === 'generate' ? <GenerateContentDialog topic={editor.topic} onGenerate={remote.generateContent}
+      onSave={remote.saveGeneratedContent} onClose={closeEditor} onAccount={openAccount}/>
     : editor && <Dialog title={editorTitles[editor.type]} onClose={closeEditor} busy={busy}>
       <fieldset className="form-controls" disabled={busy || (session && editor.type !== 'profile' && !remote.library)}>
-      {editor.type === 'item' ? <ReviewForm item={editor.item} topicId={editor.topic.id} initialType={editor.initialType}
+      {editor.type === 'item' ? <ReviewForm item={editor.item} topicId={editor.topic.id}
         onSave={values => runEditorAction(async () => {
         await saveEntry('reviews', editor.item, values);
         closeEditor();

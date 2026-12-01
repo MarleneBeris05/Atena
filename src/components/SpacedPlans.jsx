@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import Window from './Window';
+import ScopeFields from './ScopeFields';
 import { api } from '../data/api';
+import { subjectId } from '../data/library';
 import { dateKey } from '../data/study';
 
 const countText = count => count === 1 ? '1 repaso' : count + ' repasos';
@@ -18,11 +20,16 @@ export function SpacedSession({ session }) {
   </details>;
 }
 
-export default function SpacedPlans({ topic, token, data }) {
+export default function SpacedPlans({ subjects, topics, token, data }) {
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  const plans = data.plans?.filter(plan => plan.topicId === topic.id) || [];
+  const plans = data.plans || [];
+  const subjectsWithTopics = subjects.filter(subject => topics.some(topic => subjectId(topic) === subject.id));
+  const form = editing && <SpacedPlanForm key={editing.id || 'new'} plan={editing} subjects={subjectsWithTopics}
+    topics={topics} token={token} onClose={() => setEditing(null)}
+    onSaved={() => { setEditing(null); data.refresh(); }}/>;
+
   async function cancel(plan) {
     if (!window.confirm('¿Cancelar el plan «' + plan.reason + '»?')) return;
     setCancelling(true);
@@ -39,37 +46,40 @@ export default function SpacedPlans({ topic, token, data }) {
   }
 
   return <Window title="Repetición espaciada">
-    {!token ? <p>Inicia sesión y vincula un ESP32 para planificar repasos de este tema.</p> : <>
+    {!token ? <p>Inicia sesión y vincula un ESP32 para planificar repasos.</p> : <>
       {data.error && <p role="alert" className="storage-error">{data.error}</p>}
       {error && <p role="alert" className="storage-error">{error}</p>}
-      <div className="actions"><button className="button solid" onClick={() => setEditing({})}>Crear plan de repaso</button>
-        <a className="button" href="#/planes">Ver calendario</a>
-      </div>
-      {plans.map(plan => <article className="content-row" key={plan.id}>
-        <div>
-          <strong>{plan.reason}</strong>
-          <p>{plan.cancelled ? 'Cancelado' : countText(plan.sessions.length)}
-            {plan.pendingSync && ' · Cambio pendiente en el ESP32'}</p>
-        </div>
-        {!plan.cancelled && <div className="actions">
-          <button className="button" disabled={cancelling} onClick={() => setEditing(plan)}>Editar plan</button>
-          <button className="button" disabled={cancelling} onClick={() => cancel(plan)}>Cancelar plan</button>
-        </div>}
-      </article>)}
-      {editing && <SpacedPlanForm key={editing.id || 'new'} plan={editing} topic={topic} token={token}
-        onClose={() => setEditing(null)} onSaved={() => { setEditing(null); data.refresh(); }}/>}
+      {subjectsWithTopics.length > 0
+        ? <div className="actions"><button className="button solid" onClick={() => setEditing({})}>Crear plan de repaso</button></div>
+        : <p><a href="#/aprendizaje">Crea un tema en Aprendizaje</a> para programar repasos.</p>}
+      {editing && !editing.id && form}
+      {plans.map(plan => <React.Fragment key={plan.id}>
+        <article className="content-row">
+          <div>
+            <strong>{plan.reason}</strong>
+            <p>{plan.subjectName} · {plan.topicName}</p>
+            <p>{plan.cancelled ? 'Cancelado' : countText(plan.sessions.length)}
+              {plan.pendingSync && ' · Cambio pendiente en el ESP32'}</p>
+          </div>
+          {!plan.cancelled && <div className="actions">
+            <button className="button" disabled={cancelling} onClick={() => setEditing(plan)}>Editar plan</button>
+            <button className="button" disabled={cancelling} onClick={() => cancel(plan)}>Cancelar plan</button>
+          </div>}
+        </article>
+        {editing?.id === plan.id && form}
+      </React.Fragment>)}
     </>}
   </Window>;
 }
 
-function SpacedPlanForm({ plan, topic, token, onClose, onSaved }) {
+function SpacedPlanForm({ plan, subjects, topics, token, onClose, onSaved }) {
   const [devices, setDevices] = useState(null);
   const [deviceError, setDeviceError] = useState('');
   const [form, setForm] = useState(() => {
     const today = new Date();
     const exam = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 14);
     return {
-      topicId: topic.id, startDate: plan.startDate || dateKey(today), examDate: plan.examDate || dateKey(exam),
+      startDate: plan.startDate || dateKey(today), examDate: plan.examDate || dateKey(exam),
       reason: plan.reason || '', time: plan.time || '18:00', minutes: plan.minutes || 25,
       timeZone: plan.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       deviceId: plan.deviceId || '',
@@ -97,9 +107,14 @@ function SpacedPlanForm({ plan, topic, token, onClose, onSaved }) {
 
   async function submit(event) {
     event.preventDefault();
+    const topicId = plan.topicId || new FormData(event.currentTarget).get('topicId');
+    if (!topicId) {
+      setErrors({ topicId: 'Elige un tema para programar los repasos.' });
+      return;
+    }
     const saving = event.nativeEvent.submitter?.value === 'save';
     const regenerate = event.nativeEvent.submitter?.value === 'regenerate';
-    const body = { ...values, ...(preview.length && !regenerate ? { sessions: preview } : {}) };
+    const body = { ...values, topicId, ...(preview.length && !regenerate ? { sessions: preview } : {}) };
     const path = saving ? '/spaced-plans' + (plan.id ? '/' + plan.id : '')
       : '/spaced-plans/preview' + (plan.id ? '?planId=' + plan.id : '');
     setBusy(true);
@@ -127,6 +142,13 @@ function SpacedPlanForm({ plan, topic, token, onClose, onSaved }) {
   return <form className="spaced-plan-form" onSubmit={submit}>
     <fieldset disabled={busy}>
       <legend>{plan.id ? 'Editar plan de repaso' : 'Nuevo plan de repaso'}</legend>
+      {plan.id ? <p>{plan.subjectName} · {plan.topicName}</p> : <div onChange={() => {
+        setPreview([]);
+        setErrors({});
+      }}>
+        <ScopeFields subjects={subjects} topics={topics} required/>
+      </div>}
+      {issue('topicId')}
       {field('reason', 'Motivo', 'text', { maxLength: 200 })}
       <div className="form-columns">
         {field('startDate', 'Fecha de inicio', 'date')}
@@ -160,7 +182,7 @@ function SpacedPlanForm({ plan, topic, token, onClose, onSaved }) {
           </fieldset>;
         })}
       </div>}
-      {issue('sessions')}{issue('topicId')}{issue('form')}
+      {issue('sessions')}{issue('form')}
       <div className="actions">
         <button className="button" disabled={!initialDevice} value="preview">{preview.length ? 'Validar vista previa' : 'Ver fechas sugeridas'}</button>
         {preview.length > 0 && <button className="button" value="regenerate" formNoValidate disabled={!initialDevice}>Regenerar fechas</button>}

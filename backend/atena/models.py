@@ -46,10 +46,7 @@ class Flashcard(BaseModel):
     answer: RequiredText
 
 
-class Choice(BaseModel):
-    id: ResourceId
-    topicId: ResourceId
-    type: Literal["choice"] = "choice"
+class ChoiceContent(BaseModel):
     name: Name
     question: RequiredText
     options: Annotated[list[RequiredText], Field(min_length=2, max_length=20)]
@@ -61,6 +58,12 @@ class Choice(BaseModel):
         if self.correct >= len(self.options):
             raise ValueError("Incorrect option index")
         return self
+
+
+class Choice(ChoiceContent):
+    id: ResourceId
+    topicId: ResourceId
+    type: Literal["choice"] = "choice"
 
 
 Review = Annotated[Recall | Flashcard | Choice, Field(discriminator="type")]

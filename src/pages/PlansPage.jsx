@@ -2,16 +2,18 @@ import React, { useState } from 'react';
 import Window from '../components/Window';
 import ScopeFields from '../components/ScopeFields';
 import ActivityCalendar from '../components/ActivityCalendar';
+import SpacedPlans from '../components/SpacedPlans';
 import { methods } from '../data/study';
 import { activities, days, localTime, nextOccurrence, planDays, subjectId } from '../data/library';
 
-export default function PlansPage({ subjects, topics, plans, setPlans, attempts, completed, spacedSessions, now, notify }) {
+export default function PlansPage({ subjects, topics, plans, setPlans, attempts, completed, spacedSessions, now, notify, token, spaced }) {
   const [editing, setEditing] = useState(null);
   const plan = plans.find(entry => entry.id === editing);
   const topic = topics.find(entry => entry.id === plan?.topicId);
 
   return <div className="plans-layout">
     <div className="page-stack">
+      <SpacedPlans subjects={subjects} topics={topics} token={token} data={spaced}/>
       <Window title="Planificador semanal">
         <h2 className="section-title">{plan ? 'Editar plan' : 'Programar sesiones'}</h2>
         {!topics.length && <p><a href="#/aprendizaje">Crea un tema en Aprendizaje</a> para programar una sesión.</p>}
