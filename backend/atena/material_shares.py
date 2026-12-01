@@ -121,7 +121,7 @@ def revoke(share_id: UUID, db: Database, account: Account):
 
 
 @router.post("/preview")
-def preview(payload: Access, db: Database):
+def preview(payload: Access, db: Database, account: Account):
     row = active_share(db, payload.token)
     return {**row["material"], "expiresAt": row["expires_at"]}
 

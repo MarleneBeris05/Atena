@@ -7,17 +7,21 @@ import { activities, learningPath, unassigned } from '../data/library';
 
 export default function SharedMaterialPage({ shareToken, token, library, onImport, onAccount }) {
   const [material, setMaterial] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [downloaded, setDownloaded] = useState(false);
 
   useEffect(() => {
-    if (!shareToken || !hasAccountApi) return;
+    if (!shareToken || !hasAccountApi || !token) return;
     const controller = new AbortController();
-    api('/material-shares/preview', { method: 'POST', body: { token: shareToken }, signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setMaterial(data); })
-      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    api('/material-shares/preview', { token, method: 'POST', body: { token: shareToken }, signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setMaterial(data);
+        setError(null);
+      })
+      .catch(error => { if (!controller.signal.aborted) setError(error); });
     return () => controller.abort();
-  }, [shareToken]);
+  }, [shareToken, token]);
 
   function download() {
     const { expiresAt, ...content } = material;
@@ -36,7 +40,11 @@ export default function SharedMaterialPage({ shareToken, token, library, onImpor
   return <div className="page-stack">
     <Window title="Material compartido">
       {!hasAccountApi || !shareToken ? <p>Abre un enlace válido de Atena para ver el material.</p>
-        : error ? <p role="alert" className="storage-error">{error}</p>
+        : !token || error?.status === 401 ? <>
+          <p>Inicia sesión en Atena para ver, descargar o añadir este material.</p>
+          <button type="button" className="button solid" onClick={onAccount}>Iniciar sesión</button>
+        </>
+        : error ? <p role="alert" className="storage-error">{error.message}</p>
         : !material ? <p role="status">Cargando material…</p>
         : <>
           <div className="section-heading">
@@ -56,10 +64,9 @@ export default function SharedMaterialPage({ shareToken, token, library, onImpor
           </article>)}
         </>}
     </Window>
-    {material && <Window title="Añadir a mi biblioteca">
+    {token && !error && material && <Window title="Añadir a mi biblioteca">
       {downloaded && <p role="status">La descarga está lista. Puedes conservar una copia en tu biblioteca.</p>}
-      {!token ? <button type="button" className="button solid" onClick={onAccount}>Iniciar sesión para añadir</button>
-        : library && <ImportMaterial material={material} shareToken={shareToken} library={library} onImport={onImport}/>}
+      {library && <ImportMaterial material={material} shareToken={shareToken} library={library} onImport={onImport}/>}
     </Window>}
   </div>;
 }

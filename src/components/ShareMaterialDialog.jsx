@@ -81,7 +81,7 @@ export default function ShareMaterialDialog({ topic, items, token, onClose, onAc
           <label>Material<select value={kind} onChange={event => setKind(event.target.value)}>
             {kinds.map(value => <option key={value} value={value}>{activities[value]}</option>)}
           </select></label>
-          <p>El enlace dura 24 horas. Cualquiera que lo tenga puede ver el material elegido.</p>
+          <p>El enlace dura 24 horas. Para ver el material se necesita una cuenta de Atena y el enlace.</p>
           <button className="button solid">{busy ? 'Guardando…' : 'Crear enlace'}</button>
         </fieldset>
       </form> : <p>Añade flashcards o preguntas de opción múltiple a este tema para compartirlas.</p>}

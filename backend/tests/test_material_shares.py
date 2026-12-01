@@ -36,7 +36,7 @@ class MaterialShareTest(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response
 
-    def test_public_preview_targeted_copy_and_link_lifecycle(self):
+    def test_authenticated_preview_targeted_copy_and_link_lifecycle(self):
         from atena.config import connection
 
         self.client = self.enterContext(self.client_type(self.app))
@@ -59,7 +59,8 @@ class MaterialShareTest(unittest.TestCase):
         self.post(base, publish, recipient, 404)
         share = self.post(base, publish, sender, 201).json()
         access = {"token": share["token"]}
-        response = self.post(base + "/preview", access)
+        self.post(base + "/preview", access, status=401)
+        response = self.post(base + "/preview", access, recipient)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json(), {
             "subject": "Redes", "topic": "DNS", "kind": "flashcard",
@@ -75,7 +76,7 @@ class MaterialShareTest(unittest.TestCase):
         self.assertEqual(self.post(base + "/import", existing, recipient).json()["skipped"], 1)
         self.assertEqual(self.client.delete(base + "/" + share["id"], headers=recipient).status_code, 404)
         self.assertEqual(self.client.delete(base + "/" + share["id"], headers=sender).status_code, 204)
-        self.post(base + "/preview", access, status=404)
+        self.post(base + "/preview", access, recipient, 404)
         self.post(base + "/import", existing, recipient, 404)
 
         choice_share = self.post(base, {**publish, "kind": "choice"}, sender, 201).json()
@@ -94,5 +95,5 @@ class MaterialShareTest(unittest.TestCase):
         with connection() as db:
             db.execute("UPDATE material_shares SET expires_at = now() - interval '1 second' WHERE id = %s",
                        (choice_share["id"],))
-        self.post(base + "/preview", {"token": choice_share["token"]}, status=404)
+        self.post(base + "/preview", {"token": choice_share["token"]}, recipient, 404)
         self.post(base + "/import", new, recipient, 404)
