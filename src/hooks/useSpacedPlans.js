@@ -5,7 +5,7 @@ export default function useSpacedPlans(token, page) {
   const [plans, setPlans] = useState(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const active = Boolean(token) && ['inicio', 'aprendizaje', 'planes'].includes(page);
+  const active = Boolean(token) && ['inicio', 'planes'].includes(page);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
