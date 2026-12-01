@@ -25,14 +25,11 @@ export default function LearningPage({ subjects, topics, items, subject, topic, 
       <div className="section-heading">
         <div><h2>{topic.name}</h2>{topic.description && <p>{topic.description}</p>}</div>
         <div className="actions">
-          <button className="button" onClick={() => openEditor('topic', { topic })}>Editar tema</button>
-          <button className="button" onClick={() => openEditor('item', { topic })}>Añadir contenido</button>
-          <button className="button solid" onClick={() => openEditor('item', { topic, initialType: 'flashcard' })}><Plus size={17}/>Crear flashcard</button>
+          <button className="button solid" onClick={() => openEditor('item', { topic })}><Plus size={17}/>Añadir contenido manualmente</button>
           {canGenerate && <button className="button" onClick={() => openEditor('generate', { topic })}>Generar con IA</button>}
         </div>
       </div>
       {!!content.length && <a className="button" href={practicePath({ subject: subject.id, topic: topic.id, start: true })}>Practicar tema</a>}
-      {!content.length && <p>Añade un repaso de recuerdo activo o una flashcard para empezar.</p>}
       {Object.entries(activities).filter(([id]) => id !== 'all' && content.some(item => activityType(item) === id)).map(([id, name]) =>
         <section className="content-group" key={id}>
           <h3>{id === 'recall' ? 'Repasos de recuerdo activo' : name}</h3>

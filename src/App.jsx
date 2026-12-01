@@ -3,7 +3,7 @@ import Header, { routes } from './components/Header';
 import AccountDialog from './components/AccountDialog';
 import Dialog from './components/Dialog';
 import ReviewForm from './components/ReviewForm';
-import GenerateFlashcardsDialog from './components/GenerateFlashcardsDialog';
+import GenerateContentDialog from './components/GenerateContentDialog';
 import HomePage from './pages/HomePage';
 import LearningPage from './pages/LearningPage';
 import PracticePage from './pages/PracticePage';
@@ -193,7 +193,7 @@ function Workspace({ local, session, openAccount }) {
 
   const editorTitles = {
     profile: 'Editar perfil', subject: editor?.subject ? 'Editar materia' : 'Crear materia',
-    topic: editor?.topic ? 'Editar tema' : 'Crear tema', item: editor?.item ? 'Editar contenido' : 'Añadir contenido',
+    topic: editor?.topic ? 'Editar tema' : 'Crear tema', item: editor?.item ? 'Editar contenido' : 'Añadir contenido manualmente',
   };
 
   return <>
@@ -237,11 +237,11 @@ function Workspace({ local, session, openAccount }) {
         : 'Tus datos se guardan en este navegador.'}</footer>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}
-    {editor?.type === 'generate' ? <GenerateFlashcardsDialog topic={editor.topic} onGenerate={remote.generateFlashcards}
-      onSave={remote.saveFlashcards} onClose={closeEditor} onAccount={openAccount}/>
+    {editor?.type === 'generate' ? <GenerateContentDialog topic={editor.topic} onGenerate={remote.generateContent}
+      onSave={remote.saveGeneratedContent} onClose={closeEditor} onAccount={openAccount}/>
     : editor && <Dialog title={editorTitles[editor.type]} onClose={closeEditor} busy={busy}>
       <fieldset className="form-controls" disabled={busy || (session && editor.type !== 'profile' && !remote.library)}>
-      {editor.type === 'item' ? <ReviewForm item={editor.item} topicId={editor.topic.id} initialType={editor.initialType}
+      {editor.type === 'item' ? <ReviewForm item={editor.item} topicId={editor.topic.id}
         onSave={values => runEditorAction(async () => {
         await saveEntry('reviews', editor.item, values);
         closeEditor();

@@ -21,19 +21,19 @@ Las pruebas de integración usan PostgreSQL. Instala `backend/requirements-test.
 
 ## Recorrido de estudio
 
-1. En **Aprendizaje**, crea la materia «Redes» y el tema «Topologías». Añade una flashcard y un repaso de recuerdo activo desde el tema.
+1. En **Aprendizaje**, crea la materia «Redes» y el tema «Topologías». En el tema, usa **Añadir contenido manualmente** para crear una flashcard y una pregunta de opción múltiple.
 2. En **Repasos**, elige la materia, el tema o el tipo de actividad. Revela la respuesta de una flashcard y marca «La recordé» o «Repasar». También puedes practicar las preguntas de opción múltiple.
 3. En **Planes**, programa una actividad eligiendo tema, días, hora local y duración. Abre la próxima sesión desde **Inicio**. Tras responder a todas las actividades, pulsa «Completar sesión programada» para registrarla como completada.
 4. En **Dispositivo**, inicia sesión e introduce el código mostrado por tu Atena. Elige el dispositivo y un tema con flashcards y pulsa **Preparar para mi Atena**. La última versión pasa a **Disponible sin conexión** cuando el equipo verifica el paquete y confirma su recepción. Este flujo se puede probar con el cliente ESP32 simulado.
 
 Con la API configurada, abre **Iniciar sesión** y crea una cuenta con correo y contraseña. Guarda «Redes → Topologías» y una flashcard. Recarga la página y comprueba que sigue en el tema. Después, abre la web en otra sesión del navegador o en tu teléfono e inicia sesión con la misma cuenta.
 
-## Generar flashcards con Gemini
+## Generar contenido con Gemini
 
 1. Configura `GEMINI_API_KEY` y `GEMINI_MODEL` en el entorno del proceso FastAPI. En Render, agrégalas al servicio **atena-api**. En local, usa [backend/.env.example](backend/.env.example) como referencia. El modelo inicial es `gemini-3.5-flash-lite`. [Ficha del modelo](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite).
 2. Ejecuta `python -m alembic upgrade head` desde `backend` para crear la tabla de límites por cuenta. Render ejecuta ese comando en el predespliegue.
-3. Inicia sesión y abre **Aprendizaje → Materia → Tema → Generar con IA**. Pega hasta 12 000 caracteres y solicita entre 1 y 10 tarjetas. Atena envía a Gemini el texto pegado y las instrucciones de generación. El límite es de 5 intentos por cuenta cada 10 minutos, incluidos los fallos del proveedor.
-4. Revisa el fragmento citado, edita las preguntas y respuestas y marca las tarjetas que quieras conservar. **Guardar seleccionadas** incorpora ese contenido a tu biblioteca.
+3. Inicia sesión y abre **Aprendizaje → Materia → Tema → Generar con IA**. Pega hasta 12 000 caracteres, elige **Flashcards** u **Opción múltiple** y solicita entre 1 y 10 borradores. Atena envía a Gemini el texto pegado y las instrucciones de generación. El límite es de 5 intentos por cuenta cada 10 minutos, incluidos los fallos del proveedor.
+4. Revisa el fragmento citado y edita los borradores. En opción múltiple puedes ajustar las tres opciones, la respuesta correcta y la explicación. Marca los borradores que quieras conservar y pulsa **Guardar seleccionados** para incorporarlos a tu biblioteca.
 
 Las pruebas automáticas simulan el modelo `gemini-3.5-flash-lite`, incluido el transporte HTTP del SDK oficial. Para verificar una generación real, configura la clave en el backend y usa apuntes de prueba con datos ficticios. La generación se activa al configurar ambas variables. La creación manual funciona de forma independiente.
 

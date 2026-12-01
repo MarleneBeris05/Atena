@@ -51,12 +51,13 @@ export default function useAccountLibrary(token) {
       setLibrary(result.library);
       return result;
     },
-    generateFlashcards(topicId, body) {
-      return api('/library/topics/' + encodeURIComponent(topicId) + '/flashcard-drafts', { token, method: 'POST', body });
+    generateContent(topicId, type, body) {
+      return api('/library/topics/' + encodeURIComponent(topicId) + '/' + type + '-drafts', { token, method: 'POST', body });
     },
-    async saveFlashcards(topicId, cards) {
-      const saved = await api('/library/topics/' + encodeURIComponent(topicId) + '/flashcards', {
-        token, method: 'POST', body: { cards },
+    async saveGeneratedContent(topicId, type, entries) {
+      const [path, field] = type === 'choice' ? ['choices', 'choices'] : ['flashcards', 'cards'];
+      const saved = await api('/library/topics/' + encodeURIComponent(topicId) + '/' + path, {
+        token, method: 'POST', body: { [field]: entries },
       });
       setLibrary(previous => ({ ...previous, reviews: mergeById(previous.reviews, saved) }));
     },
