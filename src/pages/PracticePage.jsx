@@ -2,39 +2,19 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import Window from '../components/Window';
 import Flashcard from '../components/Flashcard';
 import ScopeFields from '../components/ScopeFields';
-import { activities, activityType, getOccurrence, itemName, localTime, practicePath, subjectId } from '../data/library';
+import { activities, activityType, itemName, practicePath, subjectId } from '../data/library';
 
-export default function PracticePage({ subjects, topics, items, plans, completed, query, onAttempt, onComplete }) {
-  const plan = plans.find(entry => entry.id === query.get('plan'));
-  const occurrence = getOccurrence(plan, query.get('sesion'));
-  const scheduled = query.has('plan');
+export default function PracticePage({ subjects, topics, items, query, onAttempt }) {
   const subjectFilter = query.get('materia') || '';
   const topicFilter = query.get('tema') || '';
   const activityFilter = query.get('actividad') || 'all';
   const itemFilter = query.get('contenido') || '';
-  const topicsInScope = topics.filter(topic => {
-    if (occurrence) return topic.id === plan.topicId;
-    return (!subjectFilter || subjectId(topic) === subjectFilter) && (!topicFilter || topic.id === topicFilter);
-  });
-  const scopedItems = items.filter(item => {
-    const type = occurrence ? plan.activity || 'all' : activityFilter;
-    return topicsInScope.some(topic => topic.id === item.topicId)
-      && (type === 'all' || activityType(item) === type) && (occurrence || !itemFilter || item.id === itemFilter);
-  });
-
-  if (scheduled && !occurrence) return <Window title="Sesión programada">
-    <h2 className="section-title">Esta sesión ya no está en la agenda</h2>
-    <a className="button" href="#/planes">Ver planes</a>
-  </Window>;
-  if (occurrence && completed.some(entry => entry.id === occurrence.id)) return <Window title="Sesión programada">
-    <h2 className="section-title">Sesión programada completada</h2>
-    <p>{plan.name} · {localTime(occurrence.start)}</p>
-    <a className="button solid" href="#/inicio">Volver a Inicio</a>
-  </Window>;
-
-  if (query.has('inicio') || itemFilter || occurrence) {
-    return <PracticeRun items={scopedItems} topics={topics} occurrence={occurrence}
-      onAttempt={onAttempt} onComplete={onComplete}/>;
+  if (query.has('inicio') || itemFilter) {
+    const topicsInScope = topics.filter(topic => (!subjectFilter || subjectId(topic) === subjectFilter)
+      && (!topicFilter || topic.id === topicFilter));
+    const scopedItems = items.filter(item => topicsInScope.some(topic => topic.id === item.topicId)
+      && (activityFilter === 'all' || activityType(item) === activityFilter) && (!itemFilter || item.id === itemFilter));
+    return <PracticeRun items={scopedItems} topics={topics} onAttempt={onAttempt}/>;
   }
 
   return <Window title="Bandeja de práctica">
@@ -56,7 +36,7 @@ export default function PracticePage({ subjects, topics, items, plans, completed
   </Window>;
 }
 
-function PracticeRun({ items, topics, occurrence, onAttempt, onComplete }) {
+function PracticeRun({ items, topics, onAttempt }) {
   const [index, setIndex] = useState(0);
   const [finished, setFinished] = useState(false);
   const item = items[index];
@@ -78,15 +58,13 @@ function PracticeRun({ items, topics, occurrence, onAttempt, onComplete }) {
   const last = index === items.length - 1;
   const advance = () => {
     if (!last) setIndex(index + 1);
-    else if (occurrence) onComplete(occurrence, items.length);
     else setFinished(true);
   };
 
-  return <Window title={occurrence ? 'Sesión programada' : 'Práctica'} className="practice-window">
-    {occurrence && <p>{occurrence.plan.name} · {localTime(occurrence.start)} · {occurrence.plan.minutes} min</p>}
+  return <Window title="Práctica" className="practice-window">
     <p className="practice-meta">{topic?.name} · {activities[activityType(item)]} · {index + 1} de {items.length}</p>
-    <PracticeItem key={item.id} item={item} focusHeading={index > 0} onResult={result => onAttempt(item, topic, result, occurrence)}
-      onAdvance={advance} advanceLabel={!last ? 'Siguiente actividad' : occurrence ? 'Completar sesión programada' : 'Finalizar práctica'}/>
+    <PracticeItem key={item.id} item={item} focusHeading={index > 0} onResult={result => onAttempt(item, topic, result)}
+      onAdvance={advance} advanceLabel={last ? 'Finalizar práctica' : 'Siguiente actividad'}/>
   </Window>;
 }
 

@@ -56,7 +56,7 @@ export default function ActivityCalendar({ sessions, completed, spacedSessions =
         {' · '}{activity.length} {activity.length === 1 ? 'intento' : 'intentos'}</strong>
       {activity.length ? activity.map(entry => <p key={entry.id}>{entry.topicName} · {entry.reviewName}
         {entry.correct === false && ' · Para repasar'}</p>) : <p>Aún no hay intentos registrados este día.</p>}
-      {finished.map(entry => <p key={entry.id}>Sesión programada completada{entry.planName && ' · ' + entry.planName}</p>)}
+      {finished.map(entry => <p key={entry.id}>Sesión completada{entry.planName && ' · ' + entry.planName}</p>)}
       {reviews.length > 0 && <h3>Repasos espaciados</h3>}
       {reviews.map(entry => <SpacedSession key={entry.id} session={entry}/>)}
     </div>

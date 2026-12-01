@@ -1,7 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../data/api';
+import { dateKey } from '../data/study';
 
-export default function useSpacedPlans(token, page) {
+function dateInZone(now, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(now);
+    return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-');
+  } catch {
+    return dateKey(now);
+  }
+}
+
+export default function useSpacedPlans(token, page, now) {
   const [plans, setPlans] = useState(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -28,5 +40,13 @@ export default function useSpacedPlans(token, page) {
       clearTimeout(timer);
     };
   }, [active, token, revision]);
-  return { plans, error, refresh: () => setRevision(previous => previous + 1) };
+  const displayPlans = useMemo(() => plans?.map(plan => {
+    const today = dateInZone(now, plan.timeZone);
+    return {
+      ...plan,
+      sessions: plan.sessions.map(session => session.status === 'scheduled' && (session.date < today || today >= plan.examDate)
+        ? { ...session, status: 'expired' } : session),
+    };
+  }), [plans, now]);
+  return { plans: displayPlans, error, refresh: () => setRevision(previous => previous + 1) };
 }

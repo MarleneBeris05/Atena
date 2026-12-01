@@ -91,7 +91,7 @@ def build_sessions(plan: PlanDates, now: datetime):
         problem("examDate", "La fecha límite debe estar dentro del año siguiente al inicio.")
     proposed = suggest_dates(plan.startDate, plan.examDate)
     if not proposed:
-        problem("examDate", "Debe haber al menos un día entre el estudio inicial y el examen.")
+        problem("examDate", "Debe haber al menos un día entre el estudio inicial y la fecha límite.")
 
     today = now.astimezone(zone).date()
     selected = plan.sessions or [SessionDate(date=day, time=plan.time) for day in proposed if day >= today]
@@ -102,7 +102,7 @@ def build_sessions(plan: PlanDates, now: datetime):
         if entry.date in dates:
             problem(field, "Usa un solo repaso por fecha en el plan.")
         if entry.date < plan.startDate or entry.date >= plan.examDate:
-            problem(field, "El repaso debe quedar dentro del plan y antes del examen.")
+            problem(field, "El repaso debe quedar dentro del plan y antes de la fecha límite.")
         if entry.date == plan.startDate and (plan.sessions is None or entry.date != today):
             problem(field, "Solo puedes ajustar un repaso al día de inicio si es hoy y la hora sigue siendo futura.")
         starts_at = to_utc(entry.date, entry.time, zone, field)
@@ -113,5 +113,5 @@ def build_sessions(plan: PlanDates, now: datetime):
         dates.add(entry.date)
         result.append({"date": entry.date, "time": entry.time, "startsAt": starts_at})
     if not result:
-        problem("examDate", "No hay repasos futuros disponibles antes del examen.")
+        problem("examDate", "No hay repasos futuros disponibles antes de la fecha límite.")
     return result
