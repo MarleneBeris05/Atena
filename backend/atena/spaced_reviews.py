@@ -11,6 +11,7 @@ from .spaced_schedule import MAX_AGENDA, PlanDates, ReviewResult, build_sessions
 
 
 router = APIRouter(tags=["spaced reviews"])
+SESSION_CUTOFF = "(LEAST(s.local_date + 1, p.exam_date)::timestamp AT TIME ZONE p.timezone)"
 
 
 class AgendaReceipt(BaseModel):
@@ -48,12 +49,13 @@ def sessions_for(db, owner, plan, now, previous=None):
 
     proposed = build_sessions(plan, now)
     plan_id = previous["id"] if previous else None
-    scheduled = db.execute("""
-        SELECT s.plan_id, s.local_date, s.starts_at, s.minutes, s.device_id, s.result
+    scheduled = db.execute(f"""
+        SELECT s.plan_id, s.local_date, s.starts_at, s.minutes, s.device_id, s.result, {SESSION_CUTOFF} AS cutoff
         FROM spaced_sessions s JOIN spaced_plans p ON p.id = s.plan_id
         WHERE p.owner_id = %s AND s.cancelled_at IS NULL AND
-              (s.plan_id = %s OR (s.device_id = %s AND s.result IS NULL))
-    """, (owner, plan_id, plan.deviceId)).fetchall()
+              (s.plan_id = %s OR (s.device_id = %s AND s.result IS NULL AND NOT p.cancelled
+               AND s.local_date < p.exam_date AND %s < {SESSION_CUTOFF}))
+    """, (owner, plan_id, plan.deviceId, now)).fetchall()
     history = {s["local_date"] for s in scheduled if s["plan_id"] == plan_id and
                (s["result"] or s["starts_at"] <= now)}
     if plan.sessions is None:
@@ -61,7 +63,7 @@ def sessions_for(db, owner, plan, now, previous=None):
     if not proposed:
         problem("sessions", "Elige al menos un día futuro sin un repaso previo en este plan.")
     existing = [s for s in scheduled if s["device_id"] == plan.deviceId and not s["result"] and
-                (s["plan_id"] != plan_id or s["starts_at"] <= now)]
+                now < s["cutoff"] and (s["plan_id"] != plan_id or s["starts_at"] <= now)]
     if len(existing) + len(proposed) > MAX_AGENDA:
         problem("deviceId", "La agenda de este dispositivo admite hasta 48 repasos pendientes.")
 
@@ -110,24 +112,31 @@ def list_plans(db: Database, account: Account):
         SELECT p.id, p.topic_id AS "topicId", p.subject_name AS "subjectName", p.topic_name AS "topicName",
                p.device_id AS "deviceId", p.start_date AS "startDate", p.exam_date AS "examDate",
                p.reason, p.timezone AS "timeZone", to_char(p.review_time, 'HH24:MI') AS time, p.minutes,
-               p.cancelled, EXISTS (
+               p.cancelled, (now() AT TIME ZONE p.timezone)::date >= p.exam_date AS expired, EXISTS (
                    SELECT 1 FROM spaced_deliveries x JOIN spaced_agendas a USING (device_id)
                    JOIN devices d ON d.id = x.device_id AND d.revoked_at IS NULL
                    WHERE x.plan_id = p.id AND a.confirmed < x.revision
                ) AS "pendingSync"
         FROM spaced_plans p WHERE p.owner_id = %s ORDER BY p.start_date, p.id
     """, (owner,)).fetchall()
-    entries = db.execute("""
+    entries = db.execute(f"""
         SELECT s.id, s.plan_id, s.local_date AS date, to_char(s.local_time, 'HH24:MI') AS time,
-               s.starts_at AS "startsAt", s.minutes, s.reason, COALESCE(s.result, 'scheduled') AS status
+               s.starts_at AS "startsAt", s.minutes, s.reason, COALESCE(s.result, CASE
+                   WHEN now() >= {SESSION_CUTOFF} THEN 'expired' ELSE 'scheduled' END) AS status,
+               CASE WHEN s.result IS NOT NULL THEN COALESCE(s.finished_at, s.starts_at)
+                    WHEN now() >= {SESSION_CUTOFF} THEN {SESSION_CUTOFF} END AS "resolvedAt"
         FROM spaced_sessions s JOIN spaced_plans p ON p.id = s.plan_id
         WHERE p.owner_id = %s AND (s.cancelled_at IS NULL OR s.result IS NOT NULL)
         ORDER BY s.starts_at, s.id
     """, (owner,)).fetchall()
-    plans = {row["id"]: {**row, "sessions": []} for row in rows}
+    plans = {row["id"]: {**row, "sessions": [], "hideAt": None} for row in rows}
     for entry in entries:
         if plan := plans.get(entry.pop("plan_id")):
             plan["sessions"].append(entry)
+    for plan in plans.values():
+        resolved = [entry["resolvedAt"] for entry in plan["sessions"]]
+        if not plan["cancelled"] and resolved and all(resolved):
+            plan["hideAt"] = max(resolved) + timedelta(hours=24)
     return {"plans": list(plans.values())}
 
 
@@ -205,10 +214,11 @@ def cancel_plan(plan_id: UUID, db: Database, account: Account):
     if plan["cancelled"]:
         return
     now = datetime.now(timezone.utc)
-    devices = db.execute("""
-        UPDATE spaced_sessions SET cancelled_at = %s WHERE plan_id = %s AND result IS NULL AND cancelled_at IS NULL
-        RETURNING device_id
-    """, (now, plan_id)).fetchall()
+    devices = db.execute(f"""
+        UPDATE spaced_sessions s SET cancelled_at = %s FROM spaced_plans p
+        WHERE s.plan_id = p.id AND s.plan_id = %s AND s.result IS NULL AND s.cancelled_at IS NULL AND %s < {SESSION_CUTOFF}
+        RETURNING s.device_id
+    """, (now, plan_id, now)).fetchall()
     db.execute("UPDATE spaced_plans SET cancelled = true WHERE id = %s", (plan_id,))
     for device_id in {plan["device_id"], *(row["device_id"] for row in devices)}:
         update_delivery(db, plan_id, device_id)
@@ -216,14 +226,20 @@ def cancel_plan(plan_id: UUID, db: Database, account: Account):
 
 @router.get("/devices/sync/agenda")
 def download_agenda(db: Database, device: Device):
-    rows = db.execute("""
-        SELECT COALESCE(a.revision, 0) AS revision, s.id, s.starts_at, s.minutes, left(p.topic_name, 40) AS topic
+    rows = db.execute(f"""
+        SELECT COALESCE(a.revision, 0) AS revision, agenda.*
         FROM devices d LEFT JOIN spaced_agendas a ON a.device_id = d.id
-        LEFT JOIN spaced_sessions s ON s.device_id = d.id AND s.result IS NULL AND s.cancelled_at IS NULL
-        LEFT JOIN spaced_plans p ON p.id = s.plan_id WHERE d.id = %s ORDER BY s.starts_at, s.id
+        LEFT JOIN LATERAL (
+            SELECT s.id, s.starts_at, s.minutes, left(p.topic_name, 40) AS topic,
+                   {SESSION_CUTOFF} AS expires_at
+            FROM spaced_sessions s JOIN spaced_plans p ON p.id = s.plan_id
+            WHERE s.device_id = d.id AND s.result IS NULL AND s.cancelled_at IS NULL AND NOT p.cancelled
+              AND s.local_date < p.exam_date AND now() < {SESSION_CUTOFF}
+        ) agenda ON true WHERE d.id = %s ORDER BY agenda.starts_at, agenda.id
     """, (device["id"],)).fetchall()
     return {"schemaVersion": 1, "revision": rows[0]["revision"], "sessions": [
-        {"id": row["id"], "start": int(row["starts_at"].timestamp()), "minutes": row["minutes"], "topic": row["topic"]}
+        {"id": row["id"], "start": int(row["starts_at"].timestamp()), "minutes": row["minutes"],
+         "topic": row["topic"], "expiresAt": int(row["expires_at"].timestamp())}
         for row in rows if row["id"]
     ]}
 

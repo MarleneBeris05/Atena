@@ -17,7 +17,7 @@ import useDeviceActivity from './hooks/useDeviceActivity';
 import useSpacedPlans from './hooks/useSpacedPlans';
 import { hasAccountApi, readSession, storeSession } from './data/api';
 import { dateKey } from './data/study';
-import { activityType, itemName, learningPath, mergeStudyAttempts, nextOccurrence, subjectId, unassigned } from './data/library';
+import { activityType, itemName, learningPath, mergeStudyAttempts, subjectId, unassigned } from './data/library';
 
 const titles = {
   inicio: 'Inicio', aprendizaje: 'Aprendizaje', repasos: 'Repasos', planes: 'Planes', dispositivo: 'Dispositivo',
@@ -59,7 +59,6 @@ function Workspace({ local, session, openAccount }) {
   const { subjects: savedSubjects, topics, reviews: items } = library;
   const key = name => session ? 'repasito.account.' + session.account.id + '.' + name : 'repasito.v2.' + name;
   const [attempts, setAttempts, attemptsError] = useLocalStorage(key('sessions'), [], history => associateAttempts(history, items));
-  const [plans, setPlans, plansError] = useLocalStorage(key('plans'), []);
   const [completed, setCompleted, completedError] = useLocalStorage(key('completedPlans'), []);
   const [copiedActivity, setCopiedActivity, copyError] = useLocalStorage(key('copiedActivity'), false);
   const [user, setUser, userError] = useLocalStorage('repasito.v2.user', { name: 'Estudiante' });
@@ -99,7 +98,7 @@ function Workspace({ local, session, openAccount }) {
 
   const { page, ids, query, hash } = route;
   const deviceActivity = useDeviceActivity(session?.token, page);
-  const spaced = useSpacedPlans(session?.token, page);
+  const spaced = useSpacedPlans(session?.token, page, now);
   const spacedSessions = spaced.plans?.flatMap(plan => plan.sessions.map(entry => ({
     ...entry, subjectName: plan.subjectName, topicName: plan.topicName, pendingSync: plan.pendingSync,
   }))) || [];
@@ -108,8 +107,7 @@ function Workspace({ local, session, openAccount }) {
     ? [...savedSubjects, unassigned] : savedSubjects;
   const subject = subjects.find(entry => entry.id === ids[0]);
   const topic = topics.find(entry => entry.id === ids[1] && subjectId(entry) === subject?.id);
-  const next = nextOccurrence(plans.filter(plan => topics.some(entry => entry.id === plan.topicId)), completed, now);
-  const storageError = local.error || attemptsError || plansError || completedError || userError || deviceError || copyError;
+  const storageError = local.error || attemptsError || completedError || userError || deviceError || copyError;
 
   const openEditor = value => {
     editorTrigger.current = document.activeElement;
@@ -140,13 +138,12 @@ function Workspace({ local, session, openAccount }) {
     }
   };
   const deleteTopic = async target => {
-    if (!window.confirm('¿Eliminar este tema, sus actividades y sus planes? El historial se conservará.')) return;
+    if (!window.confirm('¿Eliminar este tema y sus actividades? El historial se conservará.')) return;
     if (session) await remote.remove('topics', target.id);
     else {
       local.setters.topics(previous => previous.filter(entry => entry.id !== target.id));
       local.setters.reviews(previous => previous.filter(item => item.topicId !== target.id));
     }
-    setPlans(previous => previous.filter(entry => entry.topicId !== target.id));
     removePreparedContent(item => item.topicId === target.id);
     location.hash = learningPath(subjectId(target) === unassigned.id ? undefined : subjectId(target));
     closeEditor();
@@ -161,7 +158,6 @@ function Workspace({ local, session, openAccount }) {
       if (!copiedActivity) {
         const importedTopics = new Set(result.library.topics.map(entry => entry.id));
         const existing = entries => entries.filter(entry => importedTopics.has(entry.topicId));
-        setPlans(previous => mergeById(previous, existing(readLocal('plans', []))));
         setAttempts(previous => mergeById(previous, existing(associateAttempts(readLocal('sessions', []), local.library.reviews))));
         setCompleted(previous => mergeById(previous, existing(readLocal('completedPlans', []))));
         setCopiedActivity(true);
@@ -173,24 +169,15 @@ function Workspace({ local, session, openAccount }) {
     } finally { setImporting(false); }
   };
 
-  const recordAttempt = (item, target, result, occurrence) => {
+  const recordAttempt = (item, target, result) => {
     const timestamp = new Date();
     const attempt = {
       id: crypto.randomUUID(), date: dateKey(timestamp), timestamp: timestamp.toISOString(),
       topicId: target.id, topicName: target.name, reviewId: item.id, reviewName: itemName(item),
-      type: activityType(item), occurrenceId: occurrence?.id, ...result,
+      type: activityType(item), ...result,
     };
     setAttempts(old => [...old, attempt]);
   };
-  const completePlan = (occurrence, count) => {
-    const timestamp = new Date();
-    setCompleted(old => old.some(entry => entry.id === occurrence.id) ? old : [...old, {
-      id: occurrence.id, planId: occurrence.plan.id, topicId: occurrence.plan.topicId,
-      planName: occurrence.plan.name,
-      scheduledAt: occurrence.start.toISOString(), date: dateKey(timestamp), timestamp: timestamp.toISOString(), attempts: count,
-    }]);
-  };
-
   const editorTitles = {
     profile: 'Editar perfil', subject: editor?.subject ? 'Editar materia' : 'Crear materia',
     topic: editor?.topic ? 'Editar tema' : 'Crear tema', item: editor?.item ? 'Editar contenido' : 'Añadir contenido manualmente',
@@ -217,13 +204,13 @@ function Workspace({ local, session, openAccount }) {
       {page === 'inicio' && deviceActivity.error && <p role="status">La actividad del dispositivo está temporalmente inaccesible.</p>}
       {page === 'inicio' && spaced.error && <p role="status">La agenda de repasos está temporalmente inaccesible.</p>}
       {page === 'inicio' && <HomePage subjects={subjects} topics={topics} items={items} attempts={allAttempts}
-        completed={completed} spacedSessions={spacedSessions} next={next} now={now} onCreate={() => openEditor({ type: 'subject' })}/>}
+        completed={completed} spacedSessions={spacedSessions} now={now} onCreate={() => openEditor({ type: 'subject' })}/>}
       {page === 'aprendizaje' && <LearningPage subjects={subjects} topics={topics} items={items} subject={subject}
         topic={topic} invalid={(ids[0] && !subject) || (ids[1] && !topic)} onEdit={openEditor} canGenerate={!!session}/>}
-      {page === 'repasos' && <PracticePage key={hash} subjects={subjects} topics={topics} items={items} plans={plans}
-        completed={completed} query={query} onAttempt={recordAttempt} onComplete={completePlan}/>}
-      {page === 'planes' && <PlansPage subjects={subjects} topics={topics} plans={plans} setPlans={setPlans}
-        attempts={allAttempts} completed={completed} spacedSessions={spacedSessions} now={now} notify={notify}
+      {page === 'repasos' && <PracticePage key={hash} subjects={subjects} topics={topics} items={items}
+        query={query} onAttempt={recordAttempt}/>}
+      {page === 'planes' && <PlansPage subjects={subjects} topics={topics}
+        attempts={allAttempts} completed={completed} spacedSessions={spacedSessions}
         token={session?.token} spaced={spaced}/>}
       {page === 'dispositivo' && <DevicePage items={items} subjects={subjects} topics={topics} token={session?.token}
         activity={deviceActivity} device={device} onAccount={openAccount} onPrepare={() => {
@@ -233,7 +220,7 @@ function Workspace({ local, session, openAccount }) {
       </fieldset>
       </>}
       {page === 'aprendizaje' && !ids.length && <Pomodoros token={session?.token} onAccount={openAccount}/>}
-      <footer>{session ? 'Tu cuenta guarda la biblioteca y los resultados del dispositivo. Los planes y la actividad web se guardan en este navegador.'
+      <footer>{session ? 'Tu cuenta guarda la biblioteca, los planes de repaso y los resultados del dispositivo. La actividad web se guarda en este navegador.'
         : 'Tus datos se guardan en este navegador.'}</footer>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}

@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "AtenaBattery.h"
 #include "AtenaStorage.h"
 #include "AtenaSync.h"
 #include "AtenaText.h"
@@ -25,9 +26,7 @@ constexpr int CUERPO_Y = 33;
 constexpr int PIE_Y = 216;
 
 constexpr int PIN_BATERIA = 35;
-constexpr float FACTOR_DIVISOR = 3.0f;
-constexpr int LECTURAS_PARA_CONFIRMAR = 3;
-constexpr bool LECTURA_BATERIA_VERIFICADA = false;
+constexpr int FACTOR_DIVISOR = 3;
 constexpr int PIN_ESTADO_CARGA = -1;
 constexpr bool SENAL_CARGA_VERIFICADA = false;
 
@@ -73,8 +72,7 @@ size_t repasoElegido = 0;
 size_t repasoActivo = 0;
 uint32_t utcAgenda = 0;
 uint32_t inicioRepaso = 0;
-uint32_t inicioRepasoUtc = 0;
-uint32_t finRepasoUtc = 0;
+uint32_t confirmacionRepasoUtc = 0;
 uint32_t segundosRepaso = 0;
 bool resultadoGuardado = false;
 bool avisoVisible = false;
@@ -84,7 +82,8 @@ uint8_t avisosPendientes[AtenaAgenda::maxSessions] = {};
 bool rtcDisponible = false;
 bool relojConfiable = false;
 int ultimoSegundo = -2;
-int porcentajeBateria = -1;
+AtenaBattery bateria;
+int milivoltiosAdcBateria = 0;
 int ultimoPorcentajeMostrado = -2;
 bool ultimaCargaMostrada = false;
 float miraX = 0, miraY = 0;
@@ -104,45 +103,14 @@ bool vencido(uint32_t ahora, uint32_t limite) {
   return static_cast<int32_t>(ahora - limite) >= 0;
 }
 
-int calcularPorcentaje(float v) {
-  const float voltajes[] = {3.00, 3.30, 3.50, 3.60, 3.70, 3.80, 3.90, 4.00, 4.10, 4.20};
-  const int porcentajes[] = {0, 5, 10, 20, 40, 60, 75, 85, 95, 100};
-  if (v <= voltajes[0]) return 0;
-  for (int i = 0; i < 9; i++) {
-    if (v <= voltajes[i + 1]) {
-      const float fraccion = (v - voltajes[i]) / (voltajes[i + 1] - voltajes[i]);
-      return porcentajes[i] + fraccion * (porcentajes[i + 1] - porcentajes[i]);
-    }
-  }
-  return 100;
-}
-
 void leerBateria() {
-  static int candidato = -1;
-  static int repeticiones = 0;
-  if (!LECTURA_BATERIA_VERIFICADA) {
-    porcentajeBateria = -1;
-    return;
-  }
-  uint32_t suma = 0;
-  for (int i = 0; i < 20; i++) {
+  constexpr int muestras = 20;
+  int suma = 0;
+  for (int i = 0; i < muestras; ++i) {
     suma += analogReadMilliVolts(PIN_BATERIA);
-    delay(2);
   }
-  const float voltaje = (suma / 20000.0f) * FACTOR_DIVISOR;
-  if (voltaje < 2.5f || voltaje > 4.3f) {
-    porcentajeBateria = candidato = -1;
-    repeticiones = 0;
-    return;
-  }
-  const int lectura = calcularPorcentaje(voltaje);
-  if (lectura != candidato) {
-    candidato = lectura;
-    repeticiones = 1;
-  } else if (repeticiones < LECTURAS_PARA_CONFIRMAR) {
-    ++repeticiones;
-  }
-  if (repeticiones >= LECTURAS_PARA_CONFIRMAR) porcentajeBateria = candidato;
+  milivoltiosAdcBateria = (suma + muestras / 2) / muestras;
+  bateria.update(milivoltiosAdcBateria * FACTOR_DIVISOR);
 }
 
 bool cargando() {
@@ -167,6 +135,7 @@ void actualizarBarraSuperior() {
   const bool fechaValida = relojConfiable && ahoraRTC.isValid() && ahoraRTC.year() >= 2024;
   const int segundo = fechaValida ? ahoraRTC.second() : -1;
   const bool hayCarga = cargando();
+  const int porcentajeBateria = bateria.percent();
   if (segundo == ultimoSegundo && porcentajeBateria == ultimoPorcentajeMostrado &&
       hayCarga == ultimaCargaMostrada) return;
   ultimoSegundo = segundo;
@@ -319,17 +288,23 @@ void opciones(const char* const* lista, int count) {
 }
 
 int64_t diaLocal(uint32_t utc) {
-  return (static_cast<int64_t>(utc) + sincronizador.timezoneOffset() * 60) / 86400;
+  return reviewLocalDay(utc, sincronizador.timezoneOffset());
 }
 
-bool enAgenda(const AtenaAgenda::Entry& entry) {
-  return utcAgenda && !entry.result && diaLocal(entry.start) <= diaLocal(utcAgenda);
+bool repasoDisponible(size_t index, uint32_t utc) {
+  const auto& agenda = sincronizador.agenda();
+  const auto& entry = agenda.get(index);
+  return !entry.result && reviewAvailable(utc, entry.start, agenda.expiresAt(index), sincronizador.timezoneOffset());
+}
+
+bool enAgenda(size_t index) {
+  return repasoDisponible(index, utcAgenda) && diaLocal(sincronizador.agenda().get(index).start) <= diaLocal(utcAgenda);
 }
 
 size_t indiceAgenda(size_t position) {
   const auto& agenda = sincronizador.agenda();
   for (size_t i = 0; i < agenda.size(); ++i) {
-    if (enAgenda(agenda.get(i)) && position-- == 0) return i;
+    if (enAgenda(i) && position-- == 0) return i;
   }
   return agenda.size();
 }
@@ -337,7 +312,7 @@ size_t indiceAgenda(size_t position) {
 size_t cantidadAgenda() {
   const auto& agenda = sincronizador.agenda();
   size_t count = 0;
-  for (size_t i = 0; i < agenda.size(); ++i) if (enAgenda(agenda.get(i))) ++count;
+  for (size_t i = 0; i < agenda.size(); ++i) if (enAgenda(i)) ++count;
   return count;
 }
 
@@ -346,7 +321,7 @@ size_t siguienteAgenda() {
   size_t position = 0;
   for (size_t i = 0; i < agenda.size(); ++i) {
     const auto& entry = agenda.get(i);
-    if (!enAgenda(entry)) continue;
+    if (!enAgenda(i)) continue;
     if (entry.start >= utcAgenda) return position;
     ++position;
   }
@@ -578,8 +553,9 @@ void actualizarRepaso(uint32_t ahora) {
     dibujarTiempoRepaso();
     return;
   }
-  finRepasoUtc = max(static_cast<uint32_t>(horaUtc()), inicioRepasoUtc + entry.minutes * 60);
-  resultadoGuardado = sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Completed, finRepasoUtc);
+  if (!resultadoGuardado) {
+    resultadoGuardado = sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Completed, confirmacionRepasoUtc);
+  }
   pantalla = Pantalla::RepasoFinal;
   dibujarPantalla();
 }
@@ -591,16 +567,27 @@ void revisarAvisos(uint32_t ahora) {
     dibujarPantalla();
   }
   if (utc == utcAgenda) return;
-  const uint32_t previous = utcAgenda && utcAgenda < utc ? utcAgenda : utc - 1;
-  const bool nuevoDia = !utcAgenda || !utc || diaLocal(utcAgenda) != diaLocal(utc);
+  const uint32_t previous = utcAgenda && utcAgenda < utc ? utcAgenda : utc ? utc - 1 : 0;
+  const auto& agenda = sincronizador.agenda();
+  bool cambioAgenda = !utcAgenda || !utc || diaLocal(utcAgenda) != diaLocal(utc);
+  for (size_t i = 0; !cambioAgenda && i < agenda.size(); ++i) {
+    cambioAgenda = repasoDisponible(i, utcAgenda) != repasoDisponible(i, utc);
+  }
   utcAgenda = utc;
-  if (pantalla == Pantalla::Inicio && nuevoDia) dibujarAgendaInicio();
+  if (pantalla == Pantalla::AvisoRepaso && !repasoDisponible(repasoActivo, utc)) {
+    pantalla = Pantalla::Inicio;
+    dibujarPantalla();
+  } else if (cambioAgenda && pantalla == Pantalla::Inicio) {
+    dibujarAgendaInicio();
+  } else if (cambioAgenda && pantalla == Pantalla::Agenda) {
+    repasoElegido = siguienteAgenda();
+    dibujarPantalla();
+  }
   if (!utc || pantalla == Pantalla::Vincular || pantalla == Pantalla::Sincronizar ||
       pantalla == Pantalla::AvisoRepaso || pantalla == Pantalla::RepasoFinal) return;
-  auto& agenda = sincronizador.agenda();
   for (size_t i = 0; i < agenda.size(); ++i) {
     const auto& entry = agenda.get(i);
-    if (entry.result || (pantalla == Pantalla::RepasoActivo && i == repasoActivo)) {
+    if (!repasoDisponible(i, utc) || (pantalla == Pantalla::RepasoActivo && i == repasoActivo)) {
       avisosPendientes[i] = 0;
       continue;
     }
@@ -623,7 +610,7 @@ void revisarAvisos(uint32_t ahora) {
         break;
       }
     }
-    if (!agenda.mark(i, bit)) continue;
+    if (!sincronizador.agenda().mark(i, bit)) continue;
     avisosPendientes[i] &= ~bit;
     if (bit == reviewDue && (pantalla == Pantalla::Inicio || pantalla == Pantalla::Menu ||
                             pantalla == Pantalla::Agenda || pantalla == Pantalla::Pomodoros)) {
@@ -729,26 +716,33 @@ void accionBoton(int i, uint32_t ahora) {
     case Pantalla::Agenda: {
       const size_t total = cantidadAgenda();
       const size_t index = indiceAgenda(repasoElegido);
+      const uint32_t utc = horaUtc();
       if (i != 1) {
         repasoElegido = (repasoElegido + (i == 0 ? total : 1)) % (total + 1);
         dibujarPantalla();
       } else if (index >= sincronizador.agenda().size()) abrirMenu();
-      else if (sincronizador.agenda().get(index).start <= static_cast<uint32_t>(horaUtc())) abrirRepaso(index);
+      else if (repasoDisponible(index, utc) && sincronizador.agenda().get(index).start <= utc) abrirRepaso(index);
       break;
     }
-    case Pantalla::AvisoRepaso:
-      if (i != 1) {
+    case Pantalla::AvisoRepaso: {
+      const uint32_t utc = horaUtc();
+      if (!repasoDisponible(repasoActivo, utc)) {
+        pantalla = Pantalla::Inicio;
+        dibujarPantalla();
+      } else if (i != 1) {
         seleccion = 1 - seleccion;
         dibujarPantalla();
       } else if (seleccion == 0) {
         const auto& entry = sincronizador.agenda().get(repasoActivo);
-        inicioRepasoUtc = max(static_cast<uint32_t>(horaUtc()), entry.start);
-        inicioRepaso = ahora;
-        segundosRepaso = entry.minutes * 60;
+        confirmacionRepasoUtc = max(utc, entry.start);
+        const auto minutos = entry.minutes;
+        resultadoGuardado = sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Completed, confirmacionRepasoUtc);
+        inicioRepaso = millis();
+        segundosRepaso = minutos * 60;
         pantalla = Pantalla::RepasoActivo;
         dibujarPantalla();
       } else {
-        if (!sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Skipped, horaUtc())) {
+        if (!sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Skipped, utc)) {
           mostrarMensaje("No se guardó. Vuelve a intentar.", Pantalla::AvisoRepaso);
         } else {
           pantalla = Pantalla::Inicio;
@@ -756,12 +750,13 @@ void accionBoton(int i, uint32_t ahora) {
         }
       }
       break;
+    }
     case Pantalla::RepasoActivo:
       break;
     case Pantalla::RepasoFinal:
       if (i == 1) {
         if (resultadoGuardado) pantalla = Pantalla::Inicio;
-        else resultadoGuardado = sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Completed, finRepasoUtc);
+        else resultadoGuardado = sincronizador.agenda().finish(repasoActivo, AtenaAgenda::Completed, confirmacionRepasoUtc);
         dibujarPantalla();
       }
       break;
@@ -850,6 +845,14 @@ void leerBotones(uint32_t ahora) {
 }
 
 void procesarComando(const char* value) {
+  if (strcmp(value, "BATERIA") == 0) {
+    Serial.printf("GPIO %d: %d mV. Bateria estimada: %d mV. ",
+                  PIN_BATERIA, milivoltiosAdcBateria, milivoltiosAdcBateria * FACTOR_DIVISOR);
+    const int porcentaje = bateria.percent();
+    if (porcentaje < 0) Serial.println("Porcentaje: --%");
+    else Serial.printf("Porcentaje: %d%%\n", porcentaje);
+    return;
+  }
   if (strncmp(value, "WIFI ", 5) == 0) {
     const bool saved = sincronizador.configureNetwork(value + 5);
     if (saved && pantalla == Pantalla::Vincular) {
@@ -888,7 +891,7 @@ void procesarComando(const char* value) {
       return;
     }
   }
-  Serial.println("Usa WIFI con JSON, RTC AAAA-MM-DD HH:MM:SS, TZ -06:00 o FS INIT.");
+  Serial.println("Usa BATERIA, WIFI con JSON, RTC AAAA-MM-DD HH:MM:SS, TZ -06:00 o FS INIT.");
 }
 
 void leerConsola() {

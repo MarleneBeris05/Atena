@@ -1,9 +1,11 @@
 #include "AtenaAgenda.h"
 #include "AtenaReviewClock.h"
 #include <LittleFS.h>
+#include <esp_rom_crc.h>
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <vector>
 
 int main() {
   LittleFS.root = std::filesystem::temp_directory_path() /
@@ -20,12 +22,32 @@ int main() {
     const auto event = reviewNotice(1796255699, 1796255700, agenda.get(0).start, agenda.get(0).seen);
     assert(event.minutes == 5 && agenda.mark(0, event.bit));
   }
+  const auto current = LittleFS.root / "agenda-b.v2";
+  const auto legacy = LittleFS.root / "agenda-b.v1";
+  {
+    std::vector<uint8_t> bytes(std::filesystem::file_size(current) - 2 * sizeof(uint32_t));
+    std::ifstream input(current, std::ios::binary);
+    input.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+    assert(input);
+    const uint32_t crc = esp_rom_crc32_le(0, bytes.data(), bytes.size());
+    std::ofstream output(legacy, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    output.write(reinterpret_cast<const char*>(&crc), sizeof(crc));
+    assert(output);
+  }
+  std::filesystem::remove(LittleFS.root / "agenda-a.v2");
+  std::filesystem::remove(current);
   {
     AtenaAgenda rebooted;
     rebooted.begin(owner);
     assert(rebooted.size() == 1 && rebooted.get(0).minutes == 1);
+    assert(!rebooted.expiresAt(0));
     assert(!reviewNotice(1796255699, 1796255700, rebooted.get(0).start, rebooted.get(0).seen).bit);
     assert(reviewNotice(1796255819, 1796255820, rebooted.get(0).start, rebooted.get(0).seen).minutes == 3);
+    document["sessions"][0]["expiresAt"] = 1796299200UL;
+    assert(rebooted.install(document, owner));
+    assert(rebooted.expiresAt(0) == 1796299200);
+    assert(rebooted.get(0).seen != 0);
     document["revision"] = 2;
     document["sessions"][0]["topic"] = "Una versión editada";
     failAfter = 64;
@@ -35,6 +57,7 @@ int main() {
   AtenaAgenda again;
   again.begin(owner);
   assert(again.size() == 1 && std::string(again.get(0).topic) == "Topologías");
+  assert(again.expiresAt(0) == 1796299200);
   assert(again.finish(0, AtenaAgenda::Completed, 1796256060));
   AtenaAgenda last;
   last.begin(owner);
@@ -46,6 +69,8 @@ int main() {
   assert(cancelled.size() == 0);
   std::filesystem::remove(LittleFS.root / "agenda-a.v1");
   std::filesystem::remove(LittleFS.root / "agenda-b.v1");
+  std::filesystem::remove(LittleFS.root / "agenda-a.v2");
+  std::filesystem::remove(LittleFS.root / "agenda-b.v2");
   std::filesystem::remove(LittleFS.root);
   std::cout << "Agenda: restart, persisted notice and result, interrupted replacement, cancellation passed.\n";
 }

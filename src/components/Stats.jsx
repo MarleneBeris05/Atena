@@ -10,7 +10,6 @@ export default function Stats({ attempts, completed, now }) {
         [week.days, 'Días con actividad'],
         [week.cards, 'Tarjetas distintas practicadas'],
         [week.attempts, 'Intentos de práctica'],
-        [week.completed, 'Sesiones programadas completadas'],
       ].map(([value, label]) => <div className="stat" key={label}>
         <strong>{value}</strong><span>{label}</span>
       </div>)}

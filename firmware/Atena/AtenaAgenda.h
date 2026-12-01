@@ -23,6 +23,7 @@ class AtenaAgenda {
   void begin(const String& device);
   size_t size() const { return active ? active->count : 0; }
   const Entry& get(size_t index) const { return active->entries[index]; }
+  uint32_t expiresAt(size_t index) const { return active->expires[index]; }
   bool mark(size_t index, uint8_t bit);
   bool finish(size_t index, Result result, uint32_t utc);
   bool install(const JsonDocument& document, const String& device);
@@ -34,11 +35,12 @@ class AtenaAgenda {
     uint32_t generation;
     uint32_t revision;
     Entry entries[maxSessions];
+    uint32_t expires[maxSessions];
   };
 
   std::unique_ptr<Snapshot> active;
   int slot = -1;
-  std::unique_ptr<Snapshot> read(int position, const String& device);
+  std::unique_ptr<Snapshot> read(int position, const String& device, bool legacy = false);
   bool store(std::unique_ptr<Snapshot> candidate);
   static size_t bytes(const Snapshot& snapshot);
   static bool valid(const Entry& entry);

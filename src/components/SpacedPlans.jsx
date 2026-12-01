@@ -5,18 +5,28 @@ import { api } from '../data/api';
 import { subjectId } from '../data/library';
 import { dateKey } from '../data/study';
 
-const countText = count => count === 1 ? '1 repaso' : count + ' repasos';
-const statusName = { scheduled: 'Programado', completed: 'Completado', skipped: 'Omitido' };
+const statusName = { scheduled: 'Pendiente', completed: 'Realizado', skipped: 'No realizado', expired: 'No realizado' };
 const actionable = session => session.status === 'scheduled' && new Date(session.startsAt) > new Date();
 
+function planSummary(plan) {
+  const counts = { Realizado: 0, 'No realizado': 0, Pendiente: 0 };
+  for (const session of plan.sessions) counts[statusName[session.status]]++;
+  const summary = Object.entries(counts).filter(([, count]) => count > 0)
+    .map(([status, count]) => count + ' ' + status.toLowerCase() + (count === 1 ? '' : 's'));
+  if (plan.cancelled) summary.unshift('Cancelado');
+  if (plan.hideAt) summary.unshift('Plan terminado');
+  return summary.join(' · ');
+}
+
+function ReviewStatus({ status }) {
+  return <span className={`review-status review-status--${status}`}>{statusName[status]}</span>;
+}
+
 export function SpacedSession({ session }) {
-  const status = session.status === 'scheduled' && new Date(session.startsAt) <= new Date()
-    ? 'Pendiente' : statusName[session.status];
   return <details className="spaced-session">
-    <summary>{session.time} · {session.topicName} · {session.minutes} min</summary>
+    <summary>{session.time} · {session.topicName} · {session.minutes} min{' '}<ReviewStatus status={session.status}/></summary>
     <p>{session.subjectName} · {session.reason}</p>
-    <p>{status}
-      {session.pendingSync && ' · Cambio pendiente en el ESP32'}</p>
+    {session.pendingSync && <p>Cambio pendiente en el ESP32</p>}
   </details>;
 }
 
@@ -24,7 +34,8 @@ export default function SpacedPlans({ subjects, topics, token, data }) {
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  const plans = data.plans || [];
+  const now = new Date();
+  const plans = (data.plans || []).filter(plan => !plan.hideAt || new Date(plan.hideAt) > now || plan.id === editing?.id);
   const subjectsWithTopics = subjects.filter(subject => topics.some(topic => subjectId(topic) === subject.id));
   const form = editing && <SpacedPlanForm key={editing.id || 'new'} plan={editing} subjects={subjectsWithTopics}
     topics={topics} token={token} onClose={() => setEditing(null)}
@@ -58,8 +69,18 @@ export default function SpacedPlans({ subjects, topics, token, data }) {
           <div>
             <strong>{plan.reason}</strong>
             <p>{plan.subjectName} · {plan.topicName}</p>
-            <p>{plan.cancelled ? 'Cancelado' : countText(plan.sessions.length)}
+            <p>{planSummary(plan)}
               {plan.pendingSync && ' · Cambio pendiente en el ESP32'}</p>
+            {plan.sessions.length > 0 && <ul className="spaced-status-list">
+              {plan.sessions.map(session => <li key={session.id}>
+                <time dateTime={session.startsAt}>{session.date.split('-').reverse().join('/')} · {session.time}</time>
+                <ReviewStatus status={session.status}/>
+              </li>)}
+            </ul>}
+            {plan.hideAt && new Date(plan.hideAt) > now && <p>Desaparecerá de Planes el{' '}
+              <time dateTime={plan.hideAt}>{new Date(plan.hideAt).toLocaleString('es-MX', {
+                dateStyle: 'medium', timeStyle: 'short',
+              })}</time>, 24 horas después de terminar.</p>}
           </div>
           {!plan.cancelled && <div className="actions">
             <button className="button" disabled={cancelling} onClick={() => setEditing(plan)}>Editar plan</button>
@@ -152,7 +173,7 @@ function SpacedPlanForm({ plan, subjects, topics, token, onClose, onSaved }) {
       {field('reason', 'Motivo', 'text', { maxLength: 200 })}
       <div className="form-columns">
         {field('startDate', 'Fecha de inicio', 'date')}
-        {field('examDate', 'Fecha límite (examen)', 'date')}
+        {field('examDate', 'Fecha límite', 'date')}
         {field('time', 'Hora local de repaso', 'time')}
         {field('minutes', 'Minutos por sesión', 'number', { min: 1, max: 180, step: 1 })}
       </div>
@@ -163,7 +184,7 @@ function SpacedPlanForm({ plan, subjects, topics, token, onClose, onSaved }) {
       </select>{issue('deviceId')}</label>
       {deviceError && <p role="alert" className="storage-error">{deviceError}</p>}
       {devices?.length === 0 && <p><a href="#/dispositivo">Vincula un ESP32 para guardar el plan.</a></p>}
-      <p>La fecha de inicio es el estudio inicial. La propuesta programa los repasos antes del examen.
+      <p>La fecha de inicio es el estudio inicial. Los repasos se programan antes de la fecha límite.
         Puedes ajustar un repaso para hoy si su hora aún es futura.</p>
       {preview.length > 0 && <div className="spaced-preview">
         <h3>Vista previa</h3>

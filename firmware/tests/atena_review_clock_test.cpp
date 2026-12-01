@@ -26,6 +26,14 @@ int main() {
   assert(!reviewNotice(at1800 - 241, at1800 - 240, at1800, 0).bit);
   assert(reviewNotice(at1800 - 181, at1800 - 180, at1800, 0).minutes == 3);
 
+  const uint32_t deadline = at1800 + 2 * 86400 + 6 * 3600;
+  assert(reviewAvailable(deadline - 1, at1800, deadline, -360));
+  assert(!reviewAvailable(deadline, at1800, deadline, -360));
+  assert(reviewAvailable(at1800 + 60, at1800, 0, -360));
+  assert(!reviewAvailable(at1800 + 6 * 3600, at1800, 0, -360));
+  assert(reviewAvailable(at1800 - 1, at1800, 0, -360));
+  assert(!reviewAvailable(0, at1800, deadline, -360));
+
   const auto started = std::numeric_limits<uint32_t>::max() - 100;
   assert(reviewRemaining(started, started, 1) == 60);
   assert(reviewRemaining(started, started + 999, 1) == 60);

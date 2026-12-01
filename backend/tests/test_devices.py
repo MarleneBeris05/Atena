@@ -1,7 +1,7 @@
 import hashlib
 import os
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -227,6 +227,57 @@ class DeviceSyncTest(unittest.TestCase):
         self.assertEqual(response.json()["acknowledged"], [skip["id"]])
         self.assertEqual(agenda()["sessions"], [])
         self.assertIn("skipped", [s["status"] for p in web_plans() for s in p["sessions"]])
+
+    def test_spaced_plan_expires_at_local_deadline_and_stays_out_of_agenda(self):
+        from atena.config import connection
+
+        self.create_topic(self.owner, "topologias")
+        esp = Esp32(self.client, "Atena fecha límite")
+        device = esp.claim(self.owner).json()["id"]
+        esp.connect()
+        zone = ZoneInfo("America/Mexico_City")
+        today = datetime.now(zone).date()
+        deadline = today + timedelta(days=3)
+        payload = {
+            "topicId": "topologias", "deviceId": device, "startDate": today.isoformat(),
+            "examDate": deadline.isoformat(), "timeZone": zone.key, "time": "13:00",
+            "minutes": 10, "reason": "Redes",
+            "sessions": [{"date": (today + timedelta(days=i)).isoformat(), "time": "13:00"} for i in (1, 2)],
+        }
+        path = "/spaced-plans"
+        sync = "/devices/sync/agenda"
+        response = self.client.post(path, headers=self.owner, json=payload)
+        self.assertEqual(response.status_code, 201, response.text)
+        plan = response.json()["id"]
+        snapshot = self.client.get(sync, headers=esp.headers).json()
+        self.assertEqual([entry["expiresAt"] for entry in snapshot["sessions"]],
+                         [int(datetime.combine(today + timedelta(days=i), time.min, zone).timestamp()) for i in (2, 3)])
+        first = snapshot["sessions"][0]
+        with connection() as db:
+            db.execute("UPDATE spaced_plans SET start_date = start_date - 4, exam_date = exam_date - 3 WHERE id = %s", (plan,))
+            db.execute("""
+                UPDATE spaced_sessions SET local_date = local_date - 4, starts_at = starts_at - interval '4 days'
+                WHERE plan_id = %s
+            """, (plan,))
+        finished = datetime.fromtimestamp(first["start"], timezone.utc) - timedelta(days=4) + timedelta(minutes=10)
+        result = {"id": first["id"], "status": "completed", "finishedAt": finished.isoformat()}
+        self.assertEqual(self.client.post(sync + "/results", headers=esp.headers, json={"results": [result]}).status_code, 200)
+        listing = self.client.get(path, headers=self.owner).json()["plans"][0]
+        self.assertTrue(listing["expired"])
+        self.assertEqual([entry["status"] for entry in listing["sessions"]], ["completed", "expired"])
+        resolved_at = datetime.combine(today - timedelta(days=1), time.min, zone)
+        self.assertEqual(datetime.fromisoformat(listing["hideAt"]), resolved_at + timedelta(hours=24))
+        self.assertEqual(self.client.get(sync, headers=esp.headers).json()["sessions"], [])
+
+        response = self.client.put(path + "/" + plan, headers=self.owner, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        listing = self.client.get(path, headers=self.owner).json()["plans"][0]
+        self.assertFalse(listing["expired"])
+        self.assertEqual([entry["status"] for entry in listing["sessions"]], ["completed", "expired", "scheduled", "scheduled"])
+        self.assertIsNone(listing["hideAt"])
+        agenda = self.client.get(sync, headers=esp.headers).json()["sessions"]
+        self.assertEqual(len(agenda), 2)
+        self.assertTrue(all(entry["id"] not in {old["id"] for old in snapshot["sessions"]} for entry in agenda))
 
     def test_esp32_pair_publish_verify_confirm_and_retry_events(self):
         self.create_topic(self.owner, "topologias")

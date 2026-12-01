@@ -236,6 +236,12 @@ textarea, select, input:not([type='checkbox']) {
 textarea { resize: vertical; }
 .form-columns { display: grid; }
 .spaced-plan-form, .spaced-session { margin-top: 12px; }
+.spaced-status-list { display: grid; gap: 6px; padding: 0; margin: 8px 0; list-style: none; }
+.spaced-status-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.review-status { display: inline-block; border-radius: 4px; padding: 2px 6px; font-size: .875rem; font-weight: 600; }
+.review-status--completed { color: #175b36; background: #e1f5e8; }
+.review-status--skipped, .review-status--expired { color: #9b2224; background: #fce8e8; }
+.review-status--scheduled { color: #8a4108; background: #ffedd5; }
 .spaced-preview fieldset { margin-block: 8px; }
 .spaced-session { border-top: 1px solid var(--border); padding-top: 8px; }
 .spaced-session summary { cursor: pointer; font-weight: 600; }
@@ -256,11 +262,6 @@ form .draft-check { display: flex; align-items: center; min-height: 44px; }
   .device-layout-account .device-panels { grid-column: 2; grid-row: 1; }
   .device-layout-account .companion { grid-column: 1; grid-row: 1; }
 }
-.day-options { display: flex; flex-wrap: wrap; gap: 3px 12px; }
-.day-options label { display: flex; align-items: center; min-height: 44px; margin: 0; }
-.day-options input { width: 18px; height: 18px; accent-color: var(--primary); }
-.method-detail { margin-bottom: 14px; padding: 0 10px 6px; background: var(--bg); border-left: 3px solid var(--primary); }
-.method-detail summary { padding-bottom: 4px; }
 
 .editor-dialog {
   width: min(540px, calc(100% - 24px));
@@ -295,7 +296,7 @@ footer { margin-top: 22px; color: var(--muted); font-size: .8rem; }
   .section-heading { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: start; }
   .next-session { grid-template-columns: minmax(0, 1fr) auto; }
   .next-session .button { width: auto; }
-  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat { padding: 15px; }
   .home-grid, .plans-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
   .device-layout { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }

@@ -5,7 +5,8 @@
 #include <new>
 
 namespace {
-const char* paths[] = {"/agenda-a.v1", "/agenda-b.v1"};
+const char* legacyPaths[] = {"/agenda-a.v1", "/agenda-b.v1"};
+const char* paths[] = {"/agenda-a.v2", "/agenda-b.v2"};
 constexpr uint32_t firstDate = 1703980800;
 constexpr uint32_t lastDate = 4102617600;
 
@@ -31,19 +32,26 @@ bool AtenaAgenda::valid(const Entry& entry) {
       entry.seen <= 63 && entry.result <= Skipped && (!entry.result || entry.finished >= entry.start);
 }
 
-std::unique_ptr<AtenaAgenda::Snapshot> AtenaAgenda::read(int position, const String& device) {
+std::unique_ptr<AtenaAgenda::Snapshot> AtenaAgenda::read(int position, const String& device, bool legacy) {
   std::unique_ptr<Snapshot> snapshot(new (std::nothrow) Snapshot{});
-  File file = LittleFS.open(paths[position], FILE_READ);
+  File file = LittleFS.open(legacy ? legacyPaths[position] : paths[position], FILE_READ);
   const size_t header = offsetof(Snapshot, entries);
   if (!snapshot || !file || file.read(reinterpret_cast<uint8_t*>(snapshot.get()), header) != header ||
-      snapshot->count > maxSessions || snapshot->device[36] != '\0' || device != snapshot->device ||
-      file.size() != bytes(*snapshot) + sizeof(uint32_t)) return {};
+      snapshot->count > maxSessions || snapshot->device[36] != '\0' || device != snapshot->device) return {};
   const size_t length = bytes(*snapshot) - header;
+  const size_t expiryBytes = legacy ? 0 : snapshot->count * sizeof(uint32_t);
+  if (file.size() != bytes(*snapshot) + expiryBytes + sizeof(uint32_t) ||
+      file.read(reinterpret_cast<uint8_t*>(snapshot->entries), length) != length ||
+      (expiryBytes && file.read(reinterpret_cast<uint8_t*>(snapshot->expires), expiryBytes) != expiryBytes)) return {};
   uint32_t checksum = 0;
-  if (file.read(reinterpret_cast<uint8_t*>(snapshot->entries), length) != length ||
-      file.read(reinterpret_cast<uint8_t*>(&checksum), sizeof(checksum)) != sizeof(checksum) ||
-      esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(snapshot.get()), bytes(*snapshot)) != checksum) return {};
-  for (size_t i = 0; i < snapshot->count; ++i) if (!valid(snapshot->entries[i])) return {};
+  const uint32_t base = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(snapshot.get()), bytes(*snapshot));
+  const uint32_t expected = esp_rom_crc32_le(base, reinterpret_cast<const uint8_t*>(snapshot->expires), expiryBytes);
+  if (file.read(reinterpret_cast<uint8_t*>(&checksum), sizeof(checksum)) != sizeof(checksum) ||
+      expected != checksum) return {};
+  for (size_t i = 0; i < snapshot->count; ++i) {
+    if (!valid(snapshot->entries[i]) || (snapshot->expires[i] &&
+        (snapshot->expires[i] <= snapshot->entries[i].start || snapshot->expires[i] > lastDate))) return {};
+  }
   return snapshot;
 }
 
@@ -51,12 +59,15 @@ void AtenaAgenda::begin(const String& device) {
   active.reset();
   slot = -1;
   if (device.length() != 36) return;
-  for (int i = 0; i < 2; ++i) {
-    auto candidate = read(i, device);
-    if (candidate && (!active || candidate->generation > active->generation)) {
-      active = std::move(candidate);
-      slot = i;
+  for (bool legacy : {false, true}) {
+    for (int i = 0; i < 2; ++i) {
+      auto candidate = read(i, device, legacy);
+      if (candidate && (!active || candidate->generation > active->generation)) {
+        active = std::move(candidate);
+        slot = i;
+      }
     }
+    if (active) return;
   }
 }
 
@@ -65,9 +76,12 @@ bool AtenaAgenda::store(std::unique_ptr<Snapshot> candidate) {
   candidate->generation = active ? active->generation + 1 : 1;
   const auto* data = reinterpret_cast<const uint8_t*>(candidate.get());
   const size_t length = bytes(*candidate);
-  const uint32_t checksum = esp_rom_crc32_le(0, data, length);
+  const auto* expires = reinterpret_cast<const uint8_t*>(candidate->expires);
+  const size_t expiryBytes = candidate->count * sizeof(uint32_t);
+  const uint32_t checksum = esp_rom_crc32_le(esp_rom_crc32_le(0, data, length), expires, expiryBytes);
   File file = LittleFS.open(paths[target], FILE_WRITE);
   if (!file || file.write(data, length) != length ||
+      (expiryBytes && file.write(expires, expiryBytes) != expiryBytes) ||
       file.write(reinterpret_cast<const uint8_t*>(&checksum), sizeof(checksum)) != sizeof(checksum)) return false;
   file.flush();
   file.close();
@@ -115,6 +129,10 @@ bool AtenaAgenda::install(const JsonDocument& document, const String& device) {
     memcpy(entry.topic, topic, strlen(topic) + 1);
     entry.start = session["start"].as<uint32_t>();
     entry.minutes = session["minutes"].as<uint16_t>();
+    const JsonVariantConst expires = session["expiresAt"];
+    if (!expires.isNull() && (!expires.is<uint32_t>() ||
+        expires.as<uint32_t>() <= entry.start || expires.as<uint32_t>() > lastDate)) return false;
+    candidate->expires[candidate->count] = expires | 0UL;
     if (!valid(entry) || (candidate->count && entry.start < candidate->entries[candidate->count - 1].start)) return false;
     for (size_t i = 0; i < candidate->count; ++i) {
       if (strcmp(entry.id, candidate->entries[i].id) == 0) return false;
@@ -131,6 +149,7 @@ bool AtenaAgenda::install(const JsonDocument& document, const String& device) {
     ++candidate->count;
   }
   if (active && active->revision == revision && active->count == candidate->count &&
-      memcmp(active->entries, candidate->entries, candidate->count * sizeof(Entry)) == 0) return true;
+      memcmp(active->entries, candidate->entries, candidate->count * sizeof(Entry)) == 0 &&
+      memcmp(active->expires, candidate->expires, candidate->count * sizeof(uint32_t)) == 0) return true;
   return store(std::move(candidate));
 }
