@@ -51,6 +51,12 @@ export default function useAccountLibrary(token) {
       setLibrary(result.library);
       return result;
     },
+    async importSharedMaterial(shareToken, destination) {
+      const result = await api('/material-shares/import', { token, method: 'POST', body: { token: shareToken, destination } });
+      const updated = await api('/library', { token });
+      setLibrary(updated);
+      return result;
+    },
     generateContent(topicId, type, body) {
       return api('/library/topics/' + encodeURIComponent(topicId) + '/' + type + '-drafts', { token, method: 'POST', body });
     },

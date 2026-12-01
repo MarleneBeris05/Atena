@@ -39,6 +39,16 @@ Las pruebas automáticas simulan el modelo `gemini-3.5-flash-lite`, incluido el 
 
 Si los logs indican `http_status=503 provider_status=UNAVAILABLE`, Gemini informó que el servicio no estaba disponible. Cada solicitud de Atena realiza un intento. Si el fallo persiste en `gemini-3.8-flash`, prueba `gemini-3.5-flash-lite` cambiando `GEMINI_MODEL` en **atena-api → Environment** de Render y vuelve a desplegar la API. Comprueba el cambio con apuntes ficticios antes de usarlo con material de estudio. [Errores de la API de Gemini](https://aistudio.google.com/docs/api-errors).
 
+## Compartir material con un tag NFC
+
+1. En **Aprendizaje**, abre una materia y un tema. Con tu cuenta iniciada, pulsa **Compartir material**, elige **Flashcards** u **Opción múltiple** y crea un enlace.
+2. En Chrome para Android, abre Atena mediante HTTPS, pulsa **Grabar tag NFC** y acerca un tag NDEF regrabable. Si ya contiene un enlace que quieres sustituir, marca **Reemplazar el contenido del tag**. También puedes copiar el enlace en una aplicación que grabe registros URL. [Web NFC en Chrome](https://developer.chrome.com/docs/capabilities/nfc)
+3. La otra persona acerca su teléfono al tag, abre el enlace e inicia sesión en Atena. Después puede ver el material, descargar un archivo JSON o añadirlo a un tema existente o nuevo.
+
+El enlace comparte una copia del tipo seleccionado durante 24 horas con quienes lo tengan y hayan iniciado sesión en Atena. Puedes desactivarlo en **Enlaces activos**. Las copias ya añadidas quedan en las bibliotecas de sus destinatarios.
+
+Para habilitar la función, aplica `0006_material_shares` con `python -m alembic upgrade head` desde `backend` y despliega la API y la web de esta rama. Configura el origen HTTPS de la web en `ALLOWED_ORIGINS` de la API.
+
 Inicio calcula las métricas desde el lunes con la fecha local del navegador. Combina la actividad web y los resultados sincronizados por identificador de intento. Tres intentos sobre la misma flashcard cuentan como tres intentos y una tarjeta distinta. El calendario conserva el historial de las sesiones de estudio ya completadas.
 
 ## Datos locales

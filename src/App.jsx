@@ -4,10 +4,12 @@ import AccountDialog from './components/AccountDialog';
 import Dialog from './components/Dialog';
 import ReviewForm from './components/ReviewForm';
 import GenerateContentDialog from './components/GenerateContentDialog';
+import ShareMaterialDialog from './components/ShareMaterialDialog';
 import HomePage from './pages/HomePage';
 import LearningPage from './pages/LearningPage';
 import PracticePage from './pages/PracticePage';
 import PlansPage from './pages/PlansPage';
+import SharedMaterialPage from './pages/SharedMaterialPage';
 import DevicePage from './pages/DevicePage';
 import Pomodoros from './components/Pomodoros';
 import useLocalStorage from './hooks/useLocalStorage';
@@ -21,6 +23,7 @@ import { activityType, itemName, learningPath, mergeStudyAttempts, subjectId, un
 
 const titles = {
   inicio: 'Inicio', aprendizaje: 'Aprendizaje', repasos: 'Repasos', planes: 'Planes', dispositivo: 'Dispositivo',
+  compartir: 'Compartir material',
 };
 
 function readRoute() {
@@ -29,7 +32,8 @@ function readRoute() {
   const path = (separator < 0 ? hash : hash.slice(0, separator)).replace(/^#\/?/, '');
   const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
   const [section, ...segments] = path.split('/');
-  const page = ['temas', 'pomodoros'].includes(section) ? 'aprendizaje' : routes.includes(section) ? section : 'inicio';
+  const page = ['temas', 'pomodoros'].includes(section) ? 'aprendizaje'
+    : routes.includes(section) || section === 'compartir' ? section : 'inicio';
   const ids = segments.map(segment => {
     try { return decodeURIComponent(segment); }
     catch { return segment; }
@@ -220,12 +224,16 @@ function Workspace({ local, session, openAccount }) {
       </fieldset>
       </>}
       {page === 'aprendizaje' && !ids.length && <Pomodoros token={session?.token} onAccount={openAccount}/>}
+      {page === 'compartir' && <SharedMaterialPage key={ids[0]} shareToken={ids[0]} token={session?.token}
+        library={remote.library} onImport={remote.importSharedMaterial} onAccount={openAccount}/>}
       <footer>{session ? 'Tu cuenta guarda la biblioteca, los planes de repaso y los resultados del dispositivo. La actividad web se guarda en este navegador.'
         : 'Tus datos se guardan en este navegador.'}</footer>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}
     {editor?.type === 'generate' ? <GenerateContentDialog topic={editor.topic} onGenerate={remote.generateContent}
       onSave={remote.saveGeneratedContent} onClose={closeEditor} onAccount={openAccount}/>
+    : editor?.type === 'share' ? <ShareMaterialDialog topic={editor.topic} items={items.filter(item => item.topicId === editor.topic.id)}
+      token={session?.token} onClose={closeEditor} onAccount={openAccount}/>
     : editor && <Dialog title={editorTitles[editor.type]} onClose={closeEditor} busy={busy}>
       <fieldset className="form-controls" disabled={busy || (session && editor.type !== 'profile' && !remote.library)}>
       {editor.type === 'item' ? <ReviewForm item={editor.item} topicId={editor.topic.id}
