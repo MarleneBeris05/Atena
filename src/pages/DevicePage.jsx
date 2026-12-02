@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Companion from '../components/Companion';
+import DeviceSetup from '../components/DeviceSetup';
 import Window from '../components/Window';
 import { api } from '../data/api';
 import { activityType, itemName, subjectId } from '../data/library';
@@ -8,17 +9,20 @@ function LocalDevicePage({ items, device, onPrepare, onAccount }) {
   const snapshots = new Map(device.items?.map(item => [item.id, JSON.stringify(item)]));
   return <div className="device-layout">
     <Companion onPrepare={onPrepare} prepared={!!device.items?.length} hasContent={!!items.length}/>
-    <Window title="Material para el ESP32">
-      <h2 className="section-title">Sin vincular</h2>
-      <p>Inicia sesión para vincular un dispositivo y sincronizar tus flashcards.</p>
-      {onAccount && <button className="button solid" onClick={onAccount}>Iniciar sesión</button>}
-      {!items.length && <p>Añade contenido en <a href="#/aprendizaje">Aprendizaje</a> para preparar material.</p>}
-      {items.map(item => <article className="content-row" key={item.id}>
-        <strong>{itemName(item)}</strong>
-        <span className="item-status">{snapshots.get(item.id) === JSON.stringify(item)
-          ? 'Preparado en este navegador' : 'Pendiente de preparar'}</span>
-      </article>)}
-    </Window>
+    <div className="device-panels">
+      <DeviceSetup/>
+      <Window title="Material para el ESP32">
+        <h2 className="section-title">Sin vincular</h2>
+        <p>Inicia sesión para vincular un dispositivo y sincronizar tus flashcards.</p>
+        {onAccount && <button className="button solid" onClick={onAccount}>Iniciar sesión</button>}
+        {!items.length && <p>Añade contenido en <a href="#/aprendizaje">Aprendizaje</a> para preparar material.</p>}
+        {items.map(item => <article className="content-row" key={item.id}>
+          <strong>{itemName(item)}</strong>
+          <span className="item-status">{snapshots.get(item.id) === JSON.stringify(item)
+            ? 'Preparado en este navegador' : 'Pendiente de preparar'}</span>
+        </article>)}
+      </Window>
+    </div>
   </div>;
 }
 
@@ -88,6 +92,7 @@ function AccountDevicePage({ token, items, subjects, topics, activity }) {
 
   return <div className="device-layout device-layout-account">
     <div className="device-panels">
+      <DeviceSetup/>
       <Window title="Sincronización con el ESP32">
         <h2 className="section-title">Mi Atena</h2>
         {devices === null && !loadError && <p role="status">Consultando dispositivos…</p>}

@@ -13,11 +13,12 @@ class AtenaSync {
   explicit AtenaSync(AtenaStorage& storage) : storage(storage) {}
 
   void begin();
-  bool configureNetwork(const char* json);
+  const char* configureNetwork(const char* json, bool verify = false);
   bool initializeStorage();
   int timezoneOffset() { return settings.getInt("utcOffset", -360); }
   bool setTimezoneOffset(int minutes);
-  const char* start(time_t utc);
+  bool isWiFiConnected() const;
+  const char* start(time_t utc, void (*onConnected)());
   const char* poll(uint32_t now);
   void cancel();
   const String& pairingCode() const { return code; }
@@ -49,6 +50,7 @@ class AtenaSync {
   String syncMessage;
 
   bool connectWiFi();
+  bool connectWiFi(const char* ssid, const char* password);
   bool sendEvents();
   bool confirm(const AtenaStorage::Deck& deck);
   bool download(uint32_t version, uint32_t bytes);
