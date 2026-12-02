@@ -77,20 +77,27 @@ void AtenaSync::begin() {
   }
 }
 
-bool AtenaSync::configureNetwork(const char* json) {
-  if (!configured) return false;
+const char* AtenaSync::configureNetwork(const char* json, bool verify) {
+  if (!configured) return "STORAGE";
   JsonDocument doc;
-  if (deserializeJson(doc, json) || !doc["ssid"].is<const char*>() || !doc["password"].is<const char*>()) return false;
-  const String ssid = doc["ssid"].as<const char*>();
-  const String password = doc["password"].as<const char*>();
-  if (!ssid.length() || ssid.length() > 32 ||
-      (password.length() && (password.length() < 8 || password.length() > 63))) return false;
-  doc.clear();
-  doc["ssid"] = ssid;
-  doc["password"] = password;
+  if (deserializeJson(doc, json) || !doc["ssid"].is<const char*>() || !doc["password"].is<const char*>()) return "INVALID";
+  const JsonString ssid = doc["ssid"].as<JsonString>();
+  const JsonString password = doc["password"].as<JsonString>();
+  if (!ssid.size() || ssid.size() > 32 || strlen(ssid.c_str()) != ssid.size() ||
+      (password.size() && (password.size() < 8 || password.size() > 63)) ||
+      strlen(password.c_str()) != password.size()) return "INVALID";
+  if (verify) {
+    cancel();
+    const bool connected = connectWiFi(ssid.c_str(), password.c_str());
+    cancel();
+    if (!connected) return "NO_WIFI";
+  }
+  JsonDocument settingsDoc;
+  settingsDoc["ssid"] = ssid;
+  settingsDoc["password"] = password;
   String network;
-  if (doc.overflowed() || !serializeJson(doc, network)) return false;
-  return settings.putString("network", network) != 0;
+  if (settingsDoc.overflowed() || !serializeJson(settingsDoc, network)) return "STORAGE";
+  return settings.putString("network", network) != 0 ? nullptr : "STORAGE";
 }
 
 bool AtenaSync::initializeStorage() {
@@ -102,18 +109,24 @@ bool AtenaSync::setTimezoneOffset(int minutes) {
   return configured && settings.putInt("utcOffset", minutes) > 0;
 }
 
+bool AtenaSync::isWiFiConnected() const {
+  return WiFi.status() == WL_CONNECTED;
+}
+
 bool AtenaSync::connectWiFi() {
   JsonDocument doc;
   if (!configured || deserializeJson(doc, settings.getString("network"))) return false;
-  const char* ssid = doc["ssid"] | "";
-  const char* password = doc["password"] | "";
+  return connectWiFi(doc["ssid"] | "", doc["password"] | "");
+}
+
+bool AtenaSync::connectWiFi(const char* ssid, const char* password) {
   if (!ssid[0]) return false;
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
   const uint32_t started = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - started < 12000) delay(100);
-  return WiFi.status() == WL_CONNECTED;
+  while (!isWiFiConnected() && millis() - started < 12000) delay(100);
+  return isWiFiConnected();
 }
 
 int AtenaSync::jsonRequest(const char* method, const String& path, const String& auth, const String& body,
@@ -145,13 +158,14 @@ const char* AtenaSync::finish(const char* message) {
   return message;
 }
 
-const char* AtenaSync::start(time_t utc) {
+const char* AtenaSync::start(time_t utc, void (*onConnected)()) {
   if (!storage.ready()) return "LittleFS no disponible. Revisa la consola USB.";
   if (!configured || !settings.isKey("network")) return "Configura Wi-Fi por USB.";
   if (utc <= 0) return "Ajusta el reloj por USB para verificar HTTPS.";
   const timeval timestamp{utc, 0};
   if (settimeofday(&timestamp, nullptr) != 0) return "No se pudo ajustar el reloj HTTPS.";
   if (!connectWiFi()) return finish("Sin Wi-Fi. Puedes usar el contenido guardado.");
+  onConnected();
   if (token.length()) return finish(synchronize());
   const char* error = startPairing();
   return error ? finish(error) : nullptr;
@@ -181,7 +195,7 @@ const char* AtenaSync::startPairing() {
 const char* AtenaSync::poll(uint32_t now) {
   if (code.isEmpty()) return nullptr;
   if (static_cast<int32_t>(now - pairingDeadline) >= 0) return finish("El código de vinculación caducó.");
-  if (WiFi.status() != WL_CONNECTED) return finish("Se perdió el Wi-Fi durante la vinculación.");
+  if (!isWiFiConnected()) return finish("Se perdió el Wi-Fi durante la vinculación.");
   if (static_cast<int32_t>(now - nextPoll) < 0) return nullptr;
   JsonDocument response;
   const int status = jsonRequest("POST", "/devices/pairings/" + pairingId + "/credential", pollToken, "", response);

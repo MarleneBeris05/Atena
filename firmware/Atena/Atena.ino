@@ -10,25 +10,22 @@
 #include "AtenaBattery.h"
 #include "AtenaStorage.h"
 #include "AtenaSync.h"
-#include "AtenaText.h"
 #include "AtenaReviewClock.h"
+#include "AtenaUi.h"
 
 constexpr int TFT_DC = 16;
 constexpr int TFT_RST = 17;
 constexpr int ANCHO = 240;
 constexpr int ALTO = 240;
-constexpr int BARRA_Y = 8;
-constexpr int BARRA_ANCHO_BASE = 160;
-constexpr int BARRA_ALTO_BASE = 12;
-constexpr int BARRA_ALTO_FINAL = 18;
-constexpr int AJUSTE_HORA_X = 2;
+constexpr int BARRA_Y = 5;
+constexpr int BARRA_ALTO = 21;
 constexpr int CUERPO_Y = 33;
-constexpr int PIE_Y = 216;
+constexpr int PIE_Y = 214;
 
 constexpr int PIN_BATERIA = 35;
 constexpr int FACTOR_DIVISOR = 3;
-constexpr int PIN_ESTADO_CARGA = -1;
-constexpr bool SENAL_CARGA_VERIFICADA = false;
+constexpr int PIN_CARGANDO = 32;
+constexpr int PIN_CARGA_COMPLETA = 33;
 
 constexpr int PIN_BTN[] = {25, 26, 27};
 bool lecturaBtn[] = {HIGH, HIGH, HIGH};
@@ -36,19 +33,21 @@ bool estadoBtn[] = {HIGH, HIGH, HIGH};
 uint32_t tBtn[] = {0, 0, 0};
 
 constexpr int OJOS_Y = 110;
-constexpr int LIENZO_H = 100;
+constexpr int OJOS_H = 100;
+constexpr int LIENZO_W = 184;
+constexpr int LIENZO_H = 130;
+constexpr int LIENZO_X = (ANCHO - LIENZO_W) / 2;
 constexpr int ANCHO_OJO = 56;
 constexpr int ALTO_OJO = 70;
 constexpr int RADIO_OJO = 16;
-constexpr int OJO_IZQ_X = 75;
-constexpr int OJO_DER_X = 165;
-constexpr uint16_t COLOR_OJO = ST77XX_CYAN;
+constexpr int OJO_IZQ_X = 52;
+constexpr int OJO_DER_X = 132;
+constexpr uint16_t COLOR_OJO = AtenaUi::accent;
 constexpr int DURACION_PARPADEO = 220;
 
 Adafruit_ST7789 tft(-1, TFT_DC, TFT_RST);
-GFXcanvas16 lienzo(ANCHO, LIENZO_H);
-GFXcanvas16 barraBase(BARRA_ANCHO_BASE, BARRA_ALTO_BASE);
-GFXcanvas16 barraFinal(ANCHO, BARRA_ALTO_FINAL);
+GFXcanvas16 lienzo(LIENZO_W, LIENZO_H);
+GFXcanvas16 barra(ANCHO, BARRA_ALTO);
 RTC_DS3231 rtc;
 AtenaStorage storage;
 AtenaSync sincronizador(storage);
@@ -86,6 +85,7 @@ AtenaBattery bateria;
 int milivoltiosAdcBateria = 0;
 int ultimoPorcentajeMostrado = -2;
 bool ultimaCargaMostrada = false;
+bool ultimoWifiMostrado = false;
 float miraX = 0, miraY = 0;
 float destinoX = 0, destinoY = 0;
 float altoOjo = ALTO_OJO;
@@ -110,11 +110,9 @@ void leerBateria() {
     suma += analogReadMilliVolts(PIN_BATERIA);
   }
   milivoltiosAdcBateria = (suma + muestras / 2) / muestras;
-  bateria.update(milivoltiosAdcBateria * FACTOR_DIVISOR);
-}
-
-bool cargando() {
-  return SENAL_CARGA_VERIFICADA && PIN_ESTADO_CARGA >= 0 && digitalRead(PIN_ESTADO_CARGA) == LOW;
+  const auto estado = digitalRead(PIN_CARGANDO) == LOW ? AtenaBattery::Charge::Charging
+      : digitalRead(PIN_CARGA_COMPLETA) == LOW ? AtenaBattery::Charge::Full : AtenaBattery::Charge::Idle;
+  bateria.update(milivoltiosAdcBateria * FACTOR_DIVISOR, estado);
 }
 
 time_t horaUtc() {
@@ -134,13 +132,15 @@ void actualizarBarraSuperior() {
   const DateTime ahoraRTC = rtcDisponible ? rtc.now() : DateTime(2000, 1, 1);
   const bool fechaValida = relojConfiable && ahoraRTC.isValid() && ahoraRTC.year() >= 2024;
   const int segundo = fechaValida ? ahoraRTC.second() : -1;
-  const bool hayCarga = cargando();
+  const bool hayCarga = bateria.charging();
+  const bool hayWifi = sincronizador.isWiFiConnected();
   const int porcentajeBateria = bateria.percent();
   if (segundo == ultimoSegundo && porcentajeBateria == ultimoPorcentajeMostrado &&
-      hayCarga == ultimaCargaMostrada) return;
+      hayCarga == ultimaCargaMostrada && hayWifi == ultimoWifiMostrado) return;
   ultimoSegundo = segundo;
   ultimoPorcentajeMostrado = porcentajeBateria;
   ultimaCargaMostrada = hayCarga;
+  ultimoWifiMostrado = hayWifi;
 
   char fecha[9] = "--/--/--";
   char hora[9] = "--:--:--";
@@ -151,65 +151,47 @@ void actualizarBarraSuperior() {
   }
   if (porcentajeBateria >= 0) snprintf(porcentaje, sizeof(porcentaje), "%d%%", porcentajeBateria);
 
-  barraBase.fillScreen(ST77XX_BLACK);
-  barraBase.setTextSize(1);
-  barraBase.setTextWrap(false);
-  constexpr int margen = 3;
-  constexpr int textoY = 2;
-  barraBase.setTextColor(ST77XX_CYAN);
-  barraBase.setCursor(margen, textoY);
-  barraBase.print(fecha);
-  const int horaX = (BARRA_ANCHO_BASE - strlen(hora) * 6) / 2 + AJUSTE_HORA_X;
-  barraBase.setTextColor(ST77XX_WHITE);
-  barraBase.setCursor(horaX, textoY);
-  barraBase.print(hora);
-  const int porcentajeX = BARRA_ANCHO_BASE - margen - strlen(porcentaje) * 6;
-  barraBase.setCursor(porcentajeX, textoY);
-  barraBase.print(porcentaje);
+  barra.fillScreen(AtenaUi::background);
+  AtenaUi::wifi(barra, 21, 14, hayWifi);
+  AtenaUi::text(barra, fecha, 39, 5, 52, 1, AtenaUi::secondary);
+  AtenaUi::text(barra, hora, 89, 2, 76, 2, AtenaUi::foreground, 1, true);
+  AtenaUi::text(barra, porcentaje, 199, 5, 33, 1, AtenaUi::foreground, 1, true);
 
-  constexpr int cuerpoAncho = 18;
-  constexpr int cuerpoAlto = 10;
+  constexpr int cuerpoAncho = 24;
+  constexpr int cuerpoAlto = 13;
   constexpr int terminalAncho = 2;
-  constexpr int bateriaY = 1;
-  const int bateriaX = porcentajeX - 3 - terminalAncho - cuerpoAncho;
-  barraBase.drawRoundRect(bateriaX, bateriaY, cuerpoAncho, cuerpoAlto, 2, ST77XX_WHITE);
-  barraBase.fillRect(bateriaX + cuerpoAncho, bateriaY + 3, terminalAncho, 4, ST77XX_WHITE);
+  constexpr int bateriaY = 4;
+  constexpr int bateriaX = 171;
+  barra.drawRoundRect(bateriaX, bateriaY, cuerpoAncho, cuerpoAlto, 2, AtenaUi::foreground);
+  barra.fillRect(bateriaX + cuerpoAncho, bateriaY + 4, terminalAncho, 5, AtenaUi::foreground);
   if (porcentajeBateria >= 0) {
-    const uint16_t color = porcentajeBateria <= 20 ? ST77XX_RED : porcentajeBateria <= 50 ? ST77XX_YELLOW : ST77XX_GREEN;
+    const uint16_t color = porcentajeBateria <= 20 ? ST77XX_RED :
+                           porcentajeBateria <= 50 ? AtenaUi::warning : AtenaUi::accent;
     const int ancho = (porcentajeBateria * (cuerpoAncho - 4) + 50) / 100;
-    if (ancho) barraBase.fillRect(bateriaX + 2, bateriaY + 2, ancho, cuerpoAlto - 4, color);
+    if (ancho) barra.fillRect(bateriaX + 2, bateriaY + 2, ancho, cuerpoAlto - 4, color);
   }
   if (hayCarga) {
-    barraBase.drawLine(bateriaX + 10, bateriaY + 2, bateriaX + 7, bateriaY + 5, ST77XX_YELLOW);
-    barraBase.drawFastHLine(bateriaX + 7, bateriaY + 5, 4, ST77XX_YELLOW);
-    barraBase.drawLine(bateriaX + 10, bateriaY + 5, bateriaX + 7, bateriaY + 8, ST77XX_YELLOW);
+    barra.drawLine(bateriaX + 13, bateriaY + 2, bateriaX + 10, bateriaY + 6, AtenaUi::warning);
+    barra.drawFastHLine(bateriaX + 10, bateriaY + 6, 5, AtenaUi::warning);
+    barra.drawLine(bateriaX + 14, bateriaY + 6, bateriaX + 11, bateriaY + 10, AtenaUi::warning);
   }
 
-  const uint16_t* origen = barraBase.getBuffer();
-  uint16_t* destino = barraFinal.getBuffer();
-  for (int y = 0; y < BARRA_ALTO_FINAL; y++) {
-    const int filaOrigen = (y * 2 / 3) * BARRA_ANCHO_BASE;
-    for (int x = 0; x < ANCHO; x++) destino[y * ANCHO + x] = origen[filaOrigen + x * 2 / 3];
-  }
-  tft.drawRGBBitmap(0, BARRA_Y, destino, ANCHO, BARRA_ALTO_FINAL);
+  tft.drawRGBBitmap(0, BARRA_Y, barra.getBuffer(), ANCHO, BARRA_ALTO);
+  tft.drawFastHLine(12, 29, ANCHO - 24, AtenaUi::border);
 }
 
-void actualizarAnimacion(uint32_t ahora, bool pomodoro, bool descanso) {
+void actualizarAnimacion(uint32_t ahora) {
   if (vencido(ahora, tSiguienteMirada)) {
-    if (pomodoro) {
-      destinoX = destinoX < 0 ? 18 : -18;
-      destinoY = 0;
-      tSiguienteMirada = ahora + (descanso ? 4000 : 2300);
-    } else if (random(3) == 0) {
+    if (random(3) == 0) {
       destinoX = 0;
       destinoY = 0;
     } else {
       destinoX = random(-18, 19);
       destinoY = random(-8, 9);
     }
-    if (!pomodoro) tSiguienteMirada = ahora + random(1500, 4000);
+    tSiguienteMirada = ahora + random(1500, 4000);
   }
-  const float velocidad = descanso ? 0.045f : pomodoro ? 0.10f : 0.25f;
+  constexpr float velocidad = 0.25f;
   miraX += (destinoX - miraX) * velocidad;
   miraY += (destinoY - miraY) * velocidad;
 
@@ -219,72 +201,55 @@ void actualizarAnimacion(uint32_t ahora, bool pomodoro, bool descanso) {
   }
   if (parpadeando) {
     const uint32_t transcurrido = ahora - tInicioParpadeo;
-    const uint32_t movimiento = descanso ? 180 : DURACION_PARPADEO / 2;
-    const uint32_t pausa = descanso ? 400 : 0;
-    const uint32_t duracion = 2 * movimiento + pausa;
-    if (transcurrido >= duracion) {
+    const uint32_t movimiento = DURACION_PARPADEO / 2;
+    if (transcurrido >= DURACION_PARPADEO) {
       parpadeando = false;
       altoOjo = ALTO_OJO;
-      tSiguienteParpadeo = ahora + (descanso ? random(4500, 7000) : random(2000, 5000));
+      tSiguienteParpadeo = ahora + random(2000, 5000);
     } else {
-      const float k = min(min(transcurrido, duracion - transcurrido), movimiento) / static_cast<float>(movimiento);
+      const float k = min(transcurrido, DURACION_PARPADEO - transcurrido) / static_cast<float>(movimiento);
       altoOjo = ALTO_OJO - k * (ALTO_OJO - 6);
     }
   }
 }
 
 void dibujarOjos() {
-  lienzo.fillScreen(ST77XX_BLACK);
+  lienzo.fillScreen(AtenaUi::background);
   const int centros[] = {OJO_IZQ_X, OJO_DER_X};
 
   for (const int centro : centros) {
     if (feliz) {
       const int cx = centro + static_cast<int>(miraX);
-      const int cy = LIENZO_H / 2 + 6;
+      const int cy = OJOS_H / 2 + 6;
       lienzo.fillCircle(cx, cy, 28, COLOR_OJO);
-      lienzo.fillCircle(cx, cy + 16, 28, ST77XX_BLACK);
+      lienzo.fillCircle(cx, cy + 16, 28, AtenaUi::background);
     } else {
       const int h = static_cast<int>(altoOjo);
       const int x = centro + static_cast<int>(miraX) - ANCHO_OJO / 2;
-      const int y = LIENZO_H / 2 + static_cast<int>(miraY) - h / 2;
+      const int y = OJOS_H / 2 + static_cast<int>(miraY) - h / 2;
       lienzo.fillRoundRect(x, y, ANCHO_OJO, h, min(RADIO_OJO, h / 2), COLOR_OJO);
-      if (h > 30) lienzo.fillCircle(x + 16, y + 18, 7, ST77XX_WHITE);
+      if (h > 30) lienzo.fillCircle(x + 16, y + 18, 7, AtenaUi::foreground);
     }
   }
-  tft.drawRGBBitmap(0, OJOS_Y, lienzo.getBuffer(), ANCHO, LIENZO_H);
+  tft.drawRGBBitmap(LIENZO_X, OJOS_Y, lienzo.getBuffer(), LIENZO_W, OJOS_H);
 }
 
-struct TextoUtf8 {
-  const unsigned char* text;
-  int read() { return *text ? *text++ : -1; }
-};
-
-void dibujarCaracter(int x, int y, uint32_t point, uint16_t color, int scale) {
-  const AtenaGlyph glyph = spanishGlyph(point);
-  tft.drawChar(x, y + 2 * scale, glyph.character, color, ST77XX_BLACK, scale);
-  if (glyph.acute) tft.drawLine(x + 2 * scale, y + scale, x + 4 * scale - 1, y, color);
+void texto(const char* value, int y, int scale = 2, uint16_t color = AtenaUi::foreground, int maxRows = 1) {
+  AtenaUi::text(tft, value, 12, y, ANCHO - 24, scale, color, maxRows);
 }
 
-void texto(const char* value, int y, int scale = 2, uint16_t color = ST77XX_WHITE, int maxRows = 1) {
-  TextoUtf8 input{reinterpret_cast<const unsigned char*>(value)};
-  const int width = (ANCHO - 12) / (6 * scale);
-  int row = 0, column = 0;
-  for (int byte = input.read(); byte >= 0; byte = input.read()) {
-    uint32_t point;
-    if (!readUtf8(input, byte, point)) point = '?';
-    if (point == '\n' || column == width) {
-      if (++row == maxRows) return;
-      column = 0;
-      if (point == '\n') continue;
-    }
-    dibujarCaracter(6 + column++ * 6 * scale, y + row * 10 * scale, point, color, scale);
-  }
+void ayuda(const char* value) {
+  AtenaUi::card(tft, 12, 213, ANCHO - 24, 22);
+  AtenaUi::text(tft, value, 16, 218, ANCHO - 32, 1, AtenaUi::secondary, 1, true, AtenaUi::surface);
 }
 
 void opciones(const char* const* lista, int count) {
-  for (int i = 0; i < count; ++i) texto(lista[i], count > 4 ? 65 + i * 27 : 74 + i * 31,
-                                       2, i == seleccion ? ST77XX_CYAN : ST77XX_WHITE);
-  texto("< / > elegir   Enter confirmar", PIE_Y, 1, ST77XX_YELLOW);
+  const int height = count == 5 ? 25 : 34;
+  const int start = count == 5 ? 61 : 72;
+  for (int i = 0; i < count; ++i) {
+    AtenaUi::button(tft, lista[i], 12, start + i * (height + 5), ANCHO - 24, height, i == seleccion);
+  }
+  ayuda("< / > elegir   Enter confirmar");
 }
 
 int64_t diaLocal(uint32_t utc) {
@@ -336,129 +301,159 @@ void horaDeRepaso(uint32_t utc, char* output, size_t capacity) {
 }
 
 void dibujarAgendaInicio() {
-  tft.fillRect(0, CUERPO_Y, ANCHO, 72, ST77XX_BLACK);
+  tft.fillRect(0, CUERPO_Y, ANCHO, OJOS_Y - CUERPO_Y, AtenaUi::background);
+  texto("Atena", 36, 2, AtenaUi::accent);
+  AtenaUi::card(tft, 12, 61, ANCHO - 24, 43);
   const auto& agenda = sincronizador.agenda();
   const size_t index = indiceAgenda(siguienteAgenda());
-  if (index >= agenda.size()) return;
+  if (index >= agenda.size()) {
+    AtenaUi::text(tft, utcAgenda ? "Sin repasos para hoy" : "Configura el reloj por USB",
+                  20, 77, 200, 1, AtenaUi::secondary, 1, true, AtenaUi::surface);
+    return;
+  }
   const auto& entry = agenda.get(index);
-  char clock[6], line[200];
+  char clock[6], line[34];
   horaDeRepaso(entry.start, clock, sizeof(clock));
-  snprintf(line, sizeof(line), "%s, %s · %s", entry.start >= utcAgenda ? "Hoy" : "Pendiente", clock, entry.topic);
-  texto(line, CUERPO_Y + 7, 1, ST77XX_CYAN, 4);
-  if (cantidadAgenda() > 1) texto("Más repasos en Menú > Agenda", 87, 1, ST77XX_YELLOW);
+  snprintf(line, sizeof(line), "%s  %s", entry.start >= utcAgenda ? "Próximo repaso" : "Repaso pendiente", clock);
+  AtenaUi::text(tft, line, 21, 66, 198, 1, AtenaUi::accent, 1, false, AtenaUi::surface);
+  AtenaUi::text(tft, entry.topic, 21, 78, 198, 1, AtenaUi::foreground, 2, false, AtenaUi::surface);
 }
 
 void dibujarAvisoBreve() {
-  tft.fillRect(0, 210, ANCHO, 30, ST77XX_BLACK);
-  tft.drawFastHLine(0, 210, ANCHO, ST77XX_YELLOW);
-  texto(avisoAgenda, 214, 1, ST77XX_YELLOW, 2);
+  tft.fillRect(0, 210, ANCHO, 30, AtenaUi::background);
+  AtenaUi::card(tft, 12, 210, ANCHO - 24, 29, AtenaUi::accentSurface, AtenaUi::accent);
+  AtenaUi::text(tft, avisoAgenda, 21, 213, 198, 1, AtenaUi::foreground, 2, false, AtenaUi::accentSurface);
+}
+
+void dibujarTemporizador(uint64_t segundos, uint64_t total, uint16_t color) {
+  AtenaUi::timer(lienzo, segundos, total, color);
+  tft.drawRGBBitmap(LIENZO_X, 79, lienzo.getBuffer(), LIENZO_W, LIENZO_H);
 }
 
 void dibujarTiempoRepaso() {
-  char tiempo[12];
-  snprintf(tiempo, sizeof(tiempo), "%02lu:%02lu", static_cast<unsigned long>(segundosRepaso / 60),
-           static_cast<unsigned long>(segundosRepaso % 60));
-  tft.fillRect(0, 129, ANCHO, 43, ST77XX_BLACK);
-  texto(tiempo, 129, 4);
+  const auto& entry = sincronizador.agenda().get(repasoActivo);
+  dibujarTemporizador(segundosRepaso, uint64_t{entry.minutes} * 60, AtenaUi::accent);
 }
 
 void dibujarTiempoPomodoro() {
-  char tiempo[24];
-  const auto segundos = cuadroPomodoro.remainingSeconds;
-  snprintf(tiempo, sizeof(tiempo), "%02llu:%02u", static_cast<unsigned long long>(segundos / 60),
-           static_cast<unsigned>(segundos % 60));
-  tft.fillRect(0, 54, ANCHO, 40, ST77XX_BLACK);
-  texto(tiempo, 54, strlen(tiempo) <= 9 ? 4 : 2);
+  const auto minutos = sincronizador.pomodoro(pomodoroElegido);
+  const bool descanso = cuadroPomodoro.phase == PomodoroTimer::Phase::Rest;
+  dibujarTemporizador(cuadroPomodoro.remainingSeconds, uint64_t{descanso ? minutos.rest : minutos.work} * 60,
+                      descanso ? AtenaUi::rest : AtenaUi::accent);
 }
 
 void dibujarPantalla() {
-  tft.fillRect(0, CUERPO_Y, ANCHO, ALTO - CUERPO_Y, ST77XX_BLACK);
+  tft.fillRect(0, CUERPO_Y, ANCHO, ALTO - CUERPO_Y, AtenaUi::background);
   char encabezado[40];
   switch (pantalla) {
     case Pantalla::Inicio:
       dibujarOjos();
       dibujarAgendaInicio();
-      texto("Enter: menú", PIE_Y, 1, ST77XX_YELLOW);
+      ayuda("Enter para abrir el menú");
       break;
     case Pantalla::Menu: {
       const char* lista[] = {"Flashcards", "Pomodoros", "Agenda", "Sincronizar", "Volver"};
-      texto("Menú", CUERPO_Y);
+      texto("Menú", 36, 2, AtenaUi::accent);
       opciones(lista, 5);
       break;
     }
     case Pantalla::Agenda: {
-      texto("Agenda de repasos", CUERPO_Y, 2);
+      texto("Agenda de repasos", 36, 2, AtenaUi::accent);
       const auto& agenda = sincronizador.agenda();
       const size_t index = indiceAgenda(repasoElegido);
       if (index >= agenda.size()) {
-        texto(!utcAgenda ? "Ajusta el RTC por USB." :
-              repasoElegido == 0 ? "Sin repasos para hoy." : "Volver", 76, 2, ST77XX_WHITE, 3);
-        texto("Enter: volver", PIE_Y, 1, ST77XX_YELLOW);
+        AtenaUi::card(tft, 12, 65, 216, 94);
+        AtenaUi::text(tft, !utcAgenda ? "Ajusta el reloj\npor USB" :
+                      repasoElegido == 0 ? "Sin repasos\npara hoy" : "Volver al menú",
+                      20, 85, 200, 2, AtenaUi::foreground, 2, true, AtenaUi::surface);
+        ayuda(repasoElegido ? "< / > elegir   Enter volver" : "Enter para volver");
       } else {
         const auto& entry = agenda.get(index);
         char clock[6];
         horaDeRepaso(entry.start, clock, sizeof(clock));
-        snprintf(encabezado, sizeof(encabezado), "%u/%u · %s · %u min", static_cast<unsigned>(repasoElegido + 1),
-                 static_cast<unsigned>(cantidadAgenda()), clock, entry.minutes);
-        texto(encabezado, 65, 1, ST77XX_CYAN);
-        texto(entry.topic, 89, 2, ST77XX_WHITE, 4);
-        texto(entry.start <= utcAgenda ? "Pendiente · Enter: abrir" : "Programado para hoy", 185, 1, ST77XX_CYAN);
-        texto("< / > elegir", PIE_Y, 1, ST77XX_YELLOW);
+        AtenaUi::card(tft, 12, 65, 216, 123);
+        snprintf(encabezado, sizeof(encabezado), "Repaso %u de %u", static_cast<unsigned>(repasoElegido + 1),
+                 static_cast<unsigned>(cantidadAgenda()));
+        AtenaUi::text(tft, encabezado, 22, 74, 196, 1, AtenaUi::secondary, 1, false, AtenaUi::surface);
+        AtenaUi::text(tft, entry.topic, 22, 91, 196, 2, AtenaUi::foreground, 3, false, AtenaUi::surface);
+        snprintf(encabezado, sizeof(encabezado), "%s  /  %u min", clock, entry.minutes);
+        AtenaUi::text(tft, encabezado, 22, 158, 196, 1, AtenaUi::accent, 1, false, AtenaUi::surface);
+        const bool pendiente = entry.start <= utcAgenda;
+        AtenaUi::text(tft, pendiente ? "Pendiente" : "Programado para hoy", 22, 171, 196, 1,
+                      pendiente ? AtenaUi::warning : AtenaUi::secondary, 1, false, AtenaUi::surface);
+        ayuda(pendiente ? "< / > elegir   Enter abrir" : "< / > elegir");
       }
       break;
     }
-    case Pantalla::AvisoRepaso:
-      texto("Ya es hora de\nrepasar", CUERPO_Y, 2, ST77XX_CYAN, 2);
-      texto(sincronizador.agenda().get(repasoActivo).topic, 79, 1, ST77XX_WHITE, 3);
-      texto("Iniciar", 125, 2, seleccion == 0 ? ST77XX_CYAN : ST77XX_WHITE);
-      texto("Omitir", 161, 2, seleccion == 1 ? ST77XX_CYAN : ST77XX_WHITE);
-      texto("< / > elegir   Enter confirmar", PIE_Y, 1, ST77XX_YELLOW);
+    case Pantalla::AvisoRepaso: {
+      const auto& entry = sincronizador.agenda().get(repasoActivo);
+      AtenaUi::text(tft, "Hora de repasar", 12, 36, 216, 2, AtenaUi::accent, 1, true);
+      for (const int x : {80, 126}) {
+        tft.fillRoundRect(x, 65, 34, 30, 14, AtenaUi::foreground);
+        tft.fillCircle(x + 18, 84, 7, AtenaUi::background);
+      }
+      AtenaUi::text(tft, entry.topic, 12, 101, 216, 2, AtenaUi::foreground, 2, true);
+      snprintf(encabezado, sizeof(encabezado), "%u min", entry.minutes);
+      AtenaUi::text(tft, encabezado, 12, 146, 216, 1, AtenaUi::secondary, 1, true);
+      AtenaUi::button(tft, "Iniciar", 12, 169, 104, 34, seleccion == 0);
+      AtenaUi::button(tft, "Omitir", 124, 169, 104, 34, seleccion == 1);
+      ayuda("< / > elegir   Enter confirmar");
       break;
+    }
     case Pantalla::RepasoActivo:
-      texto("Repasando", CUERPO_Y, 2, ST77XX_CYAN);
-      texto(sincronizador.agenda().get(repasoActivo).topic, 64, 2, ST77XX_WHITE, 3);
+      AtenaUi::text(tft, "Repasando", 12, 37, 216, 2, AtenaUi::accent, 1, true);
+      AtenaUi::text(tft, sincronizador.agenda().get(repasoActivo).topic, 12, 55, 216, 1,
+                    AtenaUi::foreground, 2, true);
       dibujarTiempoRepaso();
       break;
     case Pantalla::RepasoFinal:
-      texto("Repaso finalizado", CUERPO_Y, 2, ST77XX_CYAN);
-      texto(resultadoGuardado ? "Resultado guardado" : "No se guardó el resultado", 90, 1);
-      texto(resultadoGuardado ? "Enter: volver al inicio" : "Enter: reintentar", PIE_Y, 1, ST77XX_YELLOW);
+      texto("Repaso finalizado", 36, 2, AtenaUi::accent);
+      AtenaUi::card(tft, 12, 70, 216, 71);
+      AtenaUi::text(tft, resultadoGuardado ? "Resultado\nguardado" : "No se guardó\nel resultado", 20, 84, 200, 2,
+                    resultadoGuardado ? AtenaUi::accent : AtenaUi::warning, 2, true, AtenaUi::surface);
+      ayuda(resultadoGuardado ? "Enter para volver al inicio" : "Enter para reintentar");
       break;
     case Pantalla::Pomodoros: {
-      texto("Pomodoros", CUERPO_Y);
+      texto("Pomodoros", 36, 2, AtenaUi::accent);
       const size_t total = sincronizador.pomodoroCount();
       if (total == 0) {
-        texto("Crea un Pomodoro\nen la web y\nsincroniza", 76, 2, ST77XX_WHITE, 3);
-        texto("Enter: volver", PIE_Y, 1, ST77XX_YELLOW);
+        AtenaUi::card(tft, 12, 65, 216, 94);
+        AtenaUi::text(tft, "Crea un Pomodoro\nen la web y\nsincroniza", 20, 78, 200, 2,
+                      AtenaUi::foreground, 3, true, AtenaUi::surface);
+        ayuda("Enter para volver");
       } else if (pomodoroElegido == total) {
-        texto("Volver", 84, 2, ST77XX_CYAN);
-        texto("< / > elegir   Enter volver", PIE_Y, 1, ST77XX_YELLOW);
+        AtenaUi::button(tft, "Volver al menú", 12, 72, 216, 34, true);
+        ayuda("< / > elegir   Enter volver");
       } else {
         const auto minutos = sincronizador.pomodoro(pomodoroElegido);
         snprintf(encabezado, sizeof(encabezado), "%u / %u", static_cast<unsigned>(pomodoroElegido + 1),
                  static_cast<unsigned>(total));
-        texto(encabezado, 65, 1, ST77XX_CYAN);
-        texto("Trabajo", 87, 2);
+        texto(encabezado, 62, 1, AtenaUi::secondary);
+        AtenaUi::card(tft, 12, 83, 216, 45);
+        AtenaUi::card(tft, 12, 137, 216, 45);
+        AtenaUi::text(tft, "Trabajo", 22, 96, 100, 2, AtenaUi::accent, 1, false, AtenaUi::surface);
         snprintf(encabezado, sizeof(encabezado), "%lu min", static_cast<unsigned long>(minutos.work));
-        texto(encabezado, 110, 2, ST77XX_CYAN);
-        texto("Descanso", 143, 2);
+        AtenaUi::text(tft, encabezado, 124, 100, 96, 1, AtenaUi::foreground, 1, true, AtenaUi::surface);
+        AtenaUi::text(tft, "Descanso", 22, 150, 100, 2, AtenaUi::rest, 1, false, AtenaUi::surface);
         snprintf(encabezado, sizeof(encabezado), "%lu min", static_cast<unsigned long>(minutos.rest));
-        texto(encabezado, 166, 2, ST77XX_CYAN);
-        texto("< / > elegir   Enter iniciar", PIE_Y, 1, ST77XX_YELLOW);
+        AtenaUi::text(tft, encabezado, 124, 154, 96, 1, AtenaUi::foreground, 1, true, AtenaUi::surface);
+        ayuda("< / > elegir   Enter iniciar");
       }
       break;
     }
-    case Pantalla::PomodoroActivo:
+    case Pantalla::PomodoroActivo: {
       if (cuadroPomodoro.phase != PomodoroTimer::Phase::Alert) {
-        texto(cuadroPomodoro.phase == PomodoroTimer::Phase::Work ? "Trabajando" : "Descanso", CUERPO_Y, 2);
+        const bool descanso = cuadroPomodoro.phase == PomodoroTimer::Phase::Rest;
+        AtenaUi::text(tft, descanso ? "Descanso" : "Concentración", 12, 37, 216, 2,
+                      descanso ? AtenaUi::rest : AtenaUi::accent, 1, true);
         dibujarTiempoPomodoro();
-        if (cuadroPomodoro.greeting) texto("¡Vamos a concentrarnos!", 95, 1, ST77XX_CYAN);
-        dibujarOjos();
+        if (cuadroPomodoro.greeting) ayuda("¡Vamos a concentrarnos!");
       }
       break;
+    }
     case Pantalla::PomodoroFinal: {
       const char* lista[] = {"Repetir Pomodoro", "Salir"};
-      texto("Pomodoro completo", CUERPO_Y);
+      texto("Pomodoro completo", 36, 2, AtenaUi::accent);
       opciones(lista, 2);
       break;
     }
@@ -467,34 +462,33 @@ void dibujarPantalla() {
       snprintf(encabezado, sizeof(encabezado), "%s %u/%u  pág. %u",
                pantalla == Pantalla::Pregunta ? "Pregunta" : "Respuesta", tarjeta + 1,
                storage.current().count, static_cast<unsigned>(pagina + 1));
-      texto(encabezado, CUERPO_Y, 1, ST77XX_CYAN);
+      texto(encabezado, CUERPO_Y, 1, AtenaUi::accent);
       for (unsigned row = 0; row < AtenaStorage::Page::rows; ++row) {
-        for (unsigned col = 0; col < AtenaStorage::Page::columns; ++col) {
-          const uint32_t point = textoPagina.characters[row][col];
-          if (point) dibujarCaracter(6 + col * 12, 49 + row * 20, point, ST77XX_WHITE, 2);
-        }
+        AtenaUi::pageRow(tft, textoPagina.characters[row], 12, 49 + row * 20, ANCHO - 24);
       }
-      texto(textoPagina.nextOffset ? "< / > página" : "< atrás", PIE_Y, 1, ST77XX_YELLOW);
-      texto(pantalla == Pantalla::Pregunta ? "Enter: respuesta" : "Enter: valorar", PIE_Y + 10, 1, ST77XX_YELLOW);
+      texto(textoPagina.nextOffset ? "< / > página" : "< atrás", PIE_Y, 1, AtenaUi::secondary);
+      texto(pantalla == Pantalla::Pregunta ? "Enter: respuesta" : "Enter: valorar", PIE_Y + 13, 1, AtenaUi::secondary);
       break;
     case Pantalla::Valorar: {
       const char* lista[] = {"La recordé", "Repasar", "Volver al mazo"};
-      texto("Valorar", CUERPO_Y);
+      texto("Valorar", 36, 2, AtenaUi::accent);
       opciones(lista, 3);
       break;
     }
     case Pantalla::Vincular:
-      texto("Vincular Atena", CUERPO_Y);
-      texto(sincronizador.pairingCode().c_str(), 84, 3, ST77XX_CYAN);
-      texto("Introduce el código en Dispositivo, en la web.", 135, 1, ST77XX_WHITE, 4);
-      texto("Enter: cancelar", PIE_Y, 1, ST77XX_YELLOW);
+      texto("Vincular Atena", 36, 2, AtenaUi::accent);
+      AtenaUi::card(tft, 12, 70, 216, 53, AtenaUi::accentSurface);
+      AtenaUi::text(tft, sincronizador.pairingCode().c_str(), 20, 83, 200, 3, AtenaUi::accent, 1, true,
+                    AtenaUi::accentSurface);
+      texto("Introduce el código en Dispositivo, en la web.", 135, 1, AtenaUi::foreground, 4);
+      ayuda("Enter para cancelar");
       break;
     case Pantalla::Sincronizar:
-      texto("Sincronizando...", CUERPO_Y);
+      texto("Sincronizando...", 36, 2, AtenaUi::accent);
       break;
     case Pantalla::Mensaje:
-      texto(mensaje, 58, 2, ST77XX_WHITE, 7);
-      texto("Enter: volver", PIE_Y, 1, ST77XX_YELLOW);
+      texto(mensaje, 48, 2, AtenaUi::foreground, 8);
+      ayuda("Enter para volver");
       break;
   }
   if (avisoVisible) dibujarAvisoBreve();
@@ -631,11 +625,6 @@ void iniciarPomodoro(uint32_t ahora) {
   temporizador.start(sincronizador.pomodoro(pomodoroElegido), ahora);
   cuadroPomodoro = temporizador.update(ahora);
   pantalla = Pantalla::PomodoroActivo;
-  feliz = false;
-  parpadeando = false;
-  altoOjo = ALTO_OJO;
-  tSiguienteMirada = ahora;
-  tSiguienteParpadeo = ahora + 2000;
   dibujarPantalla();
 }
 
@@ -660,12 +649,12 @@ void actualizarPomodoro(uint32_t ahora) {
     return;
   }
 
-  actualizarAnimacion(ahora, true, cuadroPomodoro.phase == PomodoroTimer::Phase::Rest);
   if (cambio) dibujarPantalla();
   else {
-    if (anterior.greeting && !cuadroPomodoro.greeting) tft.fillRect(0, 95, ANCHO, 15, ST77XX_BLACK);
+    if (anterior.greeting && !cuadroPomodoro.greeting && !avisoVisible) {
+      tft.fillRect(0, 213, ANCHO, ALTO - 213, AtenaUi::background);
+    }
     if (anterior.remainingSeconds != cuadroPomodoro.remainingSeconds) dibujarTiempoPomodoro();
-    dibujarOjos();
   }
 }
 
@@ -701,8 +690,10 @@ void accionBoton(int i, uint32_t ahora) {
         avisoVisible = false;
         pantalla = Pantalla::Sincronizar;
         dibujarPantalla();
-        if (const char* resultado = sincronizador.start(horaUtc())) mostrarMensaje(resultado);
-        else {
+        if (const char* resultado = sincronizador.start(horaUtc(), actualizarBarraSuperior)) {
+          actualizarBarraSuperior();
+          mostrarMensaje(resultado);
+        } else {
           pantalla = Pantalla::Vincular;
           dibujarPantalla();
         }
@@ -844,17 +835,64 @@ void leerBotones(uint32_t ahora) {
   }
 }
 
+void ajustarReloj(const DateTime& date) {
+  rtc.adjust(date);
+  relojConfiable = true;
+  ultimoSegundo = -2;
+}
+
+const char* configurarRelojWeb(const char* json) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc["utc"].is<uint32_t>() || !doc["offset"].is<int>()) return "INVALID";
+  const int offset = doc["offset"].as<int>();
+  if (offset < -840 || offset > 840) return "INVALID";
+  const int64_t local = int64_t{doc["utc"].as<uint32_t>()} + offset * 60;
+  if (local < DateTime(2024, 1, 1).unixtime() || local >= DateTime(2099, 12, 31, 23, 59, 59).unixtime() + int64_t{1}) {
+    return "INVALID";
+  }
+  if (!rtcDisponible) return "NO_RTC";
+  if (!sincronizador.setTimezoneOffset(offset)) return "STORAGE";
+  ajustarReloj(DateTime(static_cast<uint32_t>(local)));
+  return rtc.lostPower() ? "NO_RTC" : "OK";
+}
+
+void procesarConfiguracionWeb(const char* value) {
+  unsigned long id;
+  char action[12];
+  int length = 0;
+  if (sscanf(value, "%lu %11s%n", &id, action, &length) != 2 || !id) return;
+  const char* args = value + length;
+  const char* result = "INVALID";
+  if (strcmp(action, "INFO") == 0 && !*args) result = "READY";
+  if (strcmp(action, "CLOCK") == 0 && *args == ' ') result = configurarRelojWeb(args + 1);
+  if (strcmp(action, "WIFI") == 0 && *args == ' ') {
+    if (pantalla == Pantalla::Vincular || pantalla == Pantalla::RepasoActivo || pantalla == Pantalla::PomodoroActivo) {
+      result = "BUSY";
+    } else {
+      result = sincronizador.configureNetwork(args + 1, true);
+      if (!result) result = "OK";
+    }
+  }
+  Serial.printf("ATENA %lu %s\n", id, result);
+}
+
 void procesarComando(const char* value) {
+  if (strncmp(value, "ATENA ", 6) == 0) {
+    procesarConfiguracionWeb(value + 6);
+    return;
+  }
   if (strcmp(value, "BATERIA") == 0) {
     Serial.printf("GPIO %d: %d mV. Bateria estimada: %d mV. ",
                   PIN_BATERIA, milivoltiosAdcBateria, milivoltiosAdcBateria * FACTOR_DIVISOR);
     const int porcentaje = bateria.percent();
     if (porcentaje < 0) Serial.println("Porcentaje: --%");
     else Serial.printf("Porcentaje: %d%%\n", porcentaje);
+    Serial.printf("Estado de carga: %s\n", bateria.charging() ? "cargando"
+                  : digitalRead(PIN_CARGA_COMPLETA) == LOW ? "completa" : "sin carga");
     return;
   }
   if (strncmp(value, "WIFI ", 5) == 0) {
-    const bool saved = sincronizador.configureNetwork(value + 5);
+    const bool saved = !sincronizador.configureNetwork(value + 5);
     if (saved && pantalla == Pantalla::Vincular) {
       sincronizador.cancel();
       mostrarMensaje("Vuelve a sincronizar para usar la red configurada.");
@@ -884,9 +922,7 @@ void procesarComando(const char* value) {
       hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59) {
     const DateTime date(year, month, day, hour, minute, second);
     if (rtcDisponible && date.isValid()) {
-      rtc.adjust(date);
-      relojConfiable = true;
-      ultimoSegundo = -2;
+      ajustarReloj(date);
       Serial.println("RTC ajustado.");
       return;
     }
@@ -922,15 +958,14 @@ void setup() {
   for (const int pin : PIN_BTN) pinMode(pin, INPUT_PULLUP);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_BATERIA, ADC_11db);
-  if (SENAL_CARGA_VERIFICADA && PIN_ESTADO_CARGA >= 0) pinMode(PIN_ESTADO_CARGA, INPUT_PULLUP);
+  pinMode(PIN_CARGANDO, INPUT_PULLUP);
+  pinMode(PIN_CARGA_COMPLETA, INPUT_PULLUP);
 
   SPI.begin(18, -1, 23, -1);
   tft.init(ANCHO, ALTO, SPI_MODE3);
   tft.setRotation(0);
-  tft.cp437(true);
-  tft.setTextWrap(false);
-  tft.fillScreen(ST77XX_BLACK);
-  if (!barraBase.getBuffer() || !barraFinal.getBuffer() || !lienzo.getBuffer()) {
+  tft.fillScreen(AtenaUi::background);
+  if (!barra.getBuffer() || !lienzo.getBuffer()) {
     texto("Memoria insuficiente", BARRA_Y, 1, ST77XX_RED);
     while (true) delay(1000);
   }
@@ -970,7 +1005,7 @@ void loop() {
     if (pantalla == Pantalla::PomodoroActivo) actualizarPomodoro(ahora);
     else {
       if (feliz && vencido(ahora, tFinFeliz)) feliz = false;
-      actualizarAnimacion(ahora, false, false);
+      actualizarAnimacion(ahora);
       dibujarOjos();
     }
   }
